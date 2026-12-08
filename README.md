@@ -8,6 +8,7 @@ Runs on an Android phone (Termux), Linux, macOS and Windows.
 </p>
 
 ▶ **Demo video:** [docs/demo.mp4](docs/demo.mp4) (a 20-second walkthrough of the screens)
+▶ **Android setup guide:** [docs/android-setup.mp4](docs/android-setup.mp4) (90 seconds, step by step, for new users)
 
 License: **GNU GPL v3** · Node.js 18+ · one dependency (`ws`)
 
@@ -24,6 +25,7 @@ License: **GNU GPL v3** · Node.js 18+ · one dependency (`ws`)
   - [Windows](#windows)
 - [Everyday use](#everyday-use)
 - [Android app](#android-app)
+  - [Android setup video](#android-setup-video)
 - [Command reference](#command-reference)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
@@ -88,6 +90,8 @@ You need **Node.js 18 or newer** and **git** (or download the ZIP from GitHub).
 The public link uses [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). On Linux, macOS and Windows, nepTransfer downloads it automatically the first time; on Termux, install it with `pkg`.
 
 ### Android (Termux)
+
+> Prefer to watch? There's a [90-second setup video](#android-setup-video) at the end of the Android app section.
 
 1. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/). The Play Store version is outdated.
 2. Open Termux and run:
@@ -166,6 +170,30 @@ Setup (once):
 4. Set Termux's battery use to **Unrestricted**. On some phones (vivo, Xiaomi, Oppo and others), also allow auto-start and background activity. Otherwise Android closes Termux in the background and your links stop working.
 
 Build it yourself without Android Studio: you need `javac`, `aapt2`, `d8`, `apksigner` and `android.jar` (API 36). Compile `android/java`, link `android/AndroidManifest.xml` and `android/res` with aapt2, dex with d8, then sign.
+
+### Android setup video
+
+A 90-second walkthrough for a brand-new user: install Termux, install the app, and share your first file.
+
+<p align="center">
+  <a href="docs/android-setup.mp4"><img src="docs/android-setup-poster.jpg" alt="Android setup video" width="300"></a>
+</p>
+
+▶ **[Watch the setup video (90 s, no sound, captioned)](docs/android-setup.mp4)**
+
+The six steps it covers:
+
+| Step | What you do |
+|---|---|
+| 1 | Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) (not the Play Store) |
+| 2 | Install **nepTransfer.apk** from the [Releases](https://github.com/bdxoul/nepTransfer/releases) page |
+| 3 | Open the app once and allow it to run commands in Termux |
+| 4 | Tap **Start** and wait for the `https://….trycloudflare.com` address |
+| 5 | Pick files (or **Share → nepTransfer link** from any app), set a password or expiry, tap **Create link** |
+| 6 | Copy, share or show the QR code; the other person taps it and downloads |
+
+Then set Termux's battery use to **Unrestricted**, so Android doesn't close the server in the background.
+
 
 ## Command reference
 
