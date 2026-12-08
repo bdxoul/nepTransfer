@@ -155,6 +155,8 @@ The public address changes every time you start the tunnel; shares are kept, and
 - In any app (Gallery, Files, …), tap **Share → nepTransfer link**, or open the app and tap **Pick files**.
 - Optionally set a title, password, expiry and download limit, then tap **Create link**.
 - The app copies the files to `Download/nepTransfer/`, has Termux start the server and public tunnel **automatically** if they aren't running, and shows the link already copied, with Copy, Share and Open buttons.
+- If Termux isn't installed, it links you to Termux on F-Droid.
+- **Updates itself**: it checks GitHub Releases every 12 hours (or via **Check for updates**), then downloads and installs the new APK after you confirm.
 - It also has Start, Stop and status buttons, a shortcut to the Host page, and a shortcut to Termux's battery settings.
 
 Setup (once):

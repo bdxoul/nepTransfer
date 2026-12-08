@@ -58,6 +58,9 @@ public class MainActivity extends Activity {
     static final String HOME = "/data/data/com.termux/files/home";
     static final String BASH = "/data/data/com.termux/files/usr/bin/bash";
     static final String PERM = "com.termux.permission.RUN_COMMAND";
+    static final String FDROID_TERMUX = "https://f-droid.org/packages/com.termux/";
+    static final String RELEASES_API = "https://api.github.com/repos/bdxoul/nepTransfer/releases/latest";
+    static final String ACTION_INSTALL_STATUS = "com.buddyapps.neptransfer.INSTALL_STATUS";
     static final String SETUP_CMD = "mkdir -p ~/.termux && grep -q '^allow-external-apps' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps = true' >> ~/.termux/termux.properties; termux-reload-settings";
 
     static final int C_BG = 0xFF111110, C_SURFACE = 0xFF191918, C_LINE = 0xFF2E2E2C, C_TEXT = 0xFFEDEDEB,
@@ -83,7 +86,8 @@ public class MainActivity extends Activity {
     EditText titleIn, passIn;
     Spinner expireIn, maxIn;
     ProgressBar progress;
-    LinearLayout resultCard, setupCard;
+    LinearLayout resultCard, setupCard, updateCard;
+    TextView versionText;
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -95,6 +99,8 @@ public class MainActivity extends Activity {
         buildUi();
         handleIntent(getIntent());
         if (checkSetup()) refreshStatus();
+        long last = getSharedPreferences("nep", MODE_PRIVATE).getLong("lastUpdateCheck", 0);
+        if (System.currentTimeMillis() - last > 12 * 3600 * 1000L) checkForUpdate(false);
     }
 
     @Override
@@ -113,6 +119,7 @@ public class MainActivity extends Activity {
 
     void handleIntent(Intent intent) {
         if (intent == null) return;
+        if (ACTION_INSTALL_STATUS.equals(intent.getAction())) { onInstallStatus(intent); return; }
         Bundle result = intent.getBundleExtra("result");
         if (result != null) {
             onTermuxResult(intent.getStringExtra("nep_cmd"), result);
@@ -377,6 +384,17 @@ public class MainActivity extends Activity {
         root.addView(host, fill(18));
         host.setOnClickListener(v -> openUrl("http://localhost:3000/host"));
 
+        updateCard = card();
+        updateCard.setVisibility(View.GONE);
+        root.addView(updateCard, fill(18));
+
+        Button check = button("Check for updates", false);
+        root.addView(check, fill(10));
+        check.setOnClickListener(v -> checkForUpdate(true));
+        versionText = text("Version " + myVersion(), 12, 0xFF6E6E69);
+        versionText.setGravity(Gravity.CENTER);
+        root.addView(versionText, fill(14));
+
         TextView foot = text("Free & open source under the GNU GPL v3 · github.com/bdxoul/nepTransfer", 12, 0xFF6E6E69);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(24), 0, 0);
@@ -474,6 +492,166 @@ public class MainActivity extends Activity {
         showPending();
     }
 
+    // ---------------------------------------------------------------- auto update (GitHub releases)
+
+    String myVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
+    }
+
+    /** Compares "1.2.10" style versions (a leading "v" is ignored). */
+    static int compareVersions(String a, String b) {
+        String[] x = a.replaceFirst("^[vV]", "").split("[.\\-+]");
+        String[] y = b.replaceFirst("^[vV]", "").split("[.\\-+]");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? num(x[i]) : 0, q = i < y.length ? num(y[i]) : 0;
+            if (p != q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+    static int num(String s) { try { return Integer.parseInt(s.replaceAll("\\D.*", "")); } catch (Exception e) { return 0; } }
+
+    void checkForUpdate(boolean manual) {
+        if (manual) toast("Checking for updates…");
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(RELEASES_API).openConnection();
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("User-Agent", "nepTransfer-android");
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                if (c.getResponseCode() != 200) throw new Exception("GitHub answered " + c.getResponseCode());
+                StringBuilder sb = new StringBuilder();
+                try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                    String line; while ((line = r.readLine()) != null) sb.append(line);
+                }
+                org.json.JSONObject rel = new org.json.JSONObject(sb.toString());
+                String tag = rel.optString("tag_name", "");
+                String notes = rel.optString("body", "");
+                String apkUrl = null;
+                long apkSize = 0;
+                org.json.JSONArray assets = rel.optJSONArray("assets");
+                for (int i = 0; assets != null && i < assets.length(); i++) {
+                    org.json.JSONObject a = assets.getJSONObject(i);
+                    if (a.optString("name").toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                        apkUrl = a.optString("browser_download_url");
+                        apkSize = a.optLong("size");
+                        break;
+                    }
+                }
+                getSharedPreferences("nep", MODE_PRIVATE).edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply();
+                final String fTag = tag, fUrl = apkUrl, fNotes = notes;
+                final long fSize = apkSize;
+                ui.post(() -> {
+                    if (!tag.isEmpty() && fUrl != null && compareVersions(myVersion(), fTag) < 0) showUpdate(fTag, fUrl, fSize, fNotes);
+                    else if (manual) toast("You have the latest version (" + myVersion() + ")");
+                });
+            } catch (Exception e) {
+                if (manual) ui.post(() -> toast("Update check failed: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    void showUpdate(String tag, String url, long size, String notes) {
+        updateCard.removeAllViews();
+        updateCard.setVisibility(View.VISIBLE);
+        updateCard.setBackground(box(C_SURFACE, C_ACCENT));
+        TextView t = text("Update available: " + tag, 16, C_TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        updateCard.addView(t);
+        String n = notes.length() > 600 ? notes.substring(0, 600) + "…" : notes;
+        updateCard.addView(text("You have " + myVersion() + (size > 0 ? " · download " + human(size) : "") + (n.isEmpty() ? "" : "\n\n" + n), 13, C_MUTED), fill(6));
+        final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.getProgressDrawable().setTint(C_ACCENT);
+        bar.setVisibility(View.GONE);
+        LinearLayout r = row();
+        Button go = button("Download & install", true);
+        Button later = button("Later", false);
+        r.addView(go, wrap(0, 0));
+        r.addView(later, wrap(8, 0));
+        updateCard.addView(r, fill(12));
+        updateCard.addView(bar, fill(10));
+        later.setOnClickListener(v -> updateCard.setVisibility(View.GONE));
+        go.setOnClickListener(v -> {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                toast("Allow nepTransfer to install updates, then tap again");
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            go.setEnabled(false);
+            bar.setVisibility(View.VISIBLE);
+            downloadAndInstall(url, bar, go);
+        });
+    }
+
+    void downloadAndInstall(String url, ProgressBar bar, Button go) {
+        new Thread(() -> {
+            android.content.pm.PackageInstaller.Session session = null;
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent", "nepTransfer-android");
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                // GitHub redirects to its CDN on another host; follow manually if needed
+                int code = c.getResponseCode();
+                for (int i = 0; i < 5 && code / 100 == 3; i++) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    c = (java.net.HttpURLConnection) new java.net.URL(loc).openConnection();
+                    c.setRequestProperty("User-Agent", "nepTransfer-android");
+                    code = c.getResponseCode();
+                }
+                if (code != 200) throw new Exception("download failed (" + code + ")");
+                long total = c.getContentLengthLong();
+                android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams params =
+                        new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(getPackageName());
+                int id = pi.createSession(params);
+                session = pi.openSession(id);
+                try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("update.apk", 0, total)) {
+                    byte[] buf = new byte[128 * 1024];
+                    long done = 0;
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        final int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                        ui.post(() -> bar.setProgress(pct));
+                    }
+                    session.fsync(out);
+                }
+                Intent status = new Intent(this, MainActivity.class).setAction(ACTION_INSTALL_STATUS)
+                        .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                session.commit(PendingIntent.getActivity(this, 7, status, flags).getIntentSender());
+                session.close();
+            } catch (Exception e) {
+                if (session != null) session.abandon();
+                ui.post(() -> {
+                    go.setEnabled(true);
+                    bar.setVisibility(View.GONE);
+                    toast("Update failed: " + e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    void onInstallStatus(Intent intent) {
+        int st = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm);
+        } else if (st == android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            toast("Updated");
+        } else {
+            String m = intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            toast("Update not installed" + (m == null ? "" : ": " + m));
+            if (updateCard != null) updateCard.setVisibility(View.GONE);
+        }
+    }
+
     // ---------------------------------------------------------------- setup checks
 
     boolean termuxInstalled() {
@@ -485,8 +663,17 @@ public class MainActivity extends Activity {
         setupCard.removeAllViews();
         if (!termuxInstalled()) {
             showSetup("Termux is needed",
-                    "nepTransfer runs its server inside Termux. Install Termux from F-Droid, then follow the setup in the README.",
-                    "Get Termux (F-Droid)", v -> openUrl("https://f-droid.org/packages/com.termux/"));
+                    "nepTransfer runs its server inside Termux (free, open source).\n\n"
+                            + "1. Install Termux from F-Droid. Don't use the Play Store version; it is outdated and won't work.\n"
+                            + "2. Open Termux once.\n"
+                            + "3. Come back here and the app will help with the rest.",
+                    "Get Termux on F-Droid", v -> {
+                        needsRecheck = true;
+                        openUrl(FDROID_TERMUX);
+                    });
+            Button copyLink = button("Copy F-Droid link", false);
+            copyLink.setOnClickListener(v -> copy(FDROID_TERMUX));
+            setupCard.addView(copyLink, wrap(0, 8));
             return false;
         }
         if (checkSelfPermission(PERM) != PackageManager.PERMISSION_GRANTED) {
