@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     ProgressBar progress;
     LinearLayout resultCard, setupCard, updateCard;
     TextView versionText;
+    LinearLayout batteryTip;
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -110,9 +111,22 @@ public class MainActivity extends Activity {
         handleIntent(intent);
     }
 
+    /** Hide the battery tip once Termux is Unrestricted, or after the user dismisses it. */
+    void updateBatteryTip() {
+        if (batteryTip == null) return;
+        boolean dismissed = getSharedPreferences("nep", MODE_PRIVATE).getBoolean("batteryTipDismissed", false);
+        boolean unrestricted = false;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            unrestricted = pm.isIgnoringBatteryOptimizations(TERMUX);
+        } catch (Exception ignored) { }
+        batteryTip.setVisibility(dismissed || unrestricted ? View.GONE : View.VISIBLE);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        updateBatteryTip();
         // Only re-check after returning from the permission prompt or Termux setup.
         if (needsRecheck && checkSetup()) { needsRecheck = false; refreshStatus(); }
     }
@@ -294,17 +308,28 @@ public class MainActivity extends Activity {
         startBtn.setOnClickListener(v -> runNep("start", "node nep.js start", "Starting server and public link…"));
         stopBtn.setOnClickListener(v -> runNep("stop", "node nep.js stop", "Stopping…"));
         refresh.setOnClickListener(v -> refreshStatus());
+        batteryTip = new LinearLayout(this);
+        batteryTip.setOrientation(LinearLayout.VERTICAL);
         TextView keep = text("Links stop working if Android closes Termux in the background. Set Termux's battery use to Unrestricted (and allow auto-start / background activity if your phone has it).", 13, C_MUTED);
-        server.addView(keep, fill(14));
+        batteryTip.addView(keep, fill(14));
+        LinearLayout brow = row();
         Button battery = button("Termux battery settings", false);
-        server.addView(battery, wrap(0, 8));
+        Button dismiss = button("Dismiss", false);
+        brow.addView(battery, wrap(0, 0));
+        brow.addView(dismiss, wrap(8, 0));
+        batteryTip.addView(brow, fill(8));
+        server.addView(batteryTip, fill(0));
         battery.setOnClickListener(v -> {
             try {
-                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + TERMUX));
-                startActivity(i);
+                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + TERMUX)));
                 toast("Open Battery → Unrestricted");
             } catch (Exception e) { toast("Open Settings → Apps → Termux → Battery"); }
         });
+        dismiss.setOnClickListener(v -> {
+            getSharedPreferences("nep", MODE_PRIVATE).edit().putBoolean("batteryTipDismissed", true).apply();
+            updateBatteryTip();
+        });
+        updateBatteryTip();
         root.addView(server, fill(18));
 
         // share card
