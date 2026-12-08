@@ -1,0 +1,26 @@
+{
+  "name": "neptransfer",
+  "version": "1.0.0",
+  "description": "Share files from your own device: hosted links (password, expiry, limits, zip, preview, E2E) or direct WebRTC",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node nep.js start",
+    "stop": "node nep.js stop",
+    "server": "node server/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "bin": {
+    "nep": "nep.js"
+  },
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bdxoul/nepTransfer.git"
+  }
+}

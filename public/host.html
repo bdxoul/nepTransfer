@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111110">
+  <title>Host · nepTransfer</title>
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('nepTransfer.theme')==='light'?'light':'dark')}catch(e){}</script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/">nepTransfer</a>
+    <div class="header-actions">
+      <span id="pub-status" class="status-pill" data-state="checking">Checking…</span>
+    </div>
+  </header>
+
+  <main class="page">
+    <h1>Host files</h1>
+    <p class="lede">This device serves the files. Anyone with the link can download them while the server is running — no page needs to stay open.</p>
+
+    <div id="pub-box" class="panel" hidden>
+      <label class="field-label" for="pub-url">Public address</label>
+      <input id="pub-url" class="text-input mono" type="url" placeholder="https://xxxx.trycloudflare.com">
+      <p class="small-text muted">No tunnel detected. Start one with <span class="mono">node nep.js start</span>, or paste an address here. Without it, links only work on your local network.</p>
+    </div>
+
+    <section class="panel">
+      <div id="drop" class="drop">
+        <div>Drop files here, or</div>
+        <div class="action-row">
+          <label class="btn btn-primary"><input id="pick-files" type="file" multiple hidden>Choose files</label>
+          <label class="btn"><input id="pick-folder" type="file" webkitdirectory multiple hidden>Choose folder</label>
+        </div>
+      </div>
+
+      <ul id="queue" class="file-list"></ul>
+
+      <div class="grid-2">
+        <div>
+          <label class="field-label" for="opt-name">Link title</label>
+          <input id="opt-name" class="text-input" type="text" maxlength="120" placeholder="Optional">
+        </div>
+        <div>
+          <label class="field-label" for="opt-pass">Password</label>
+          <input id="opt-pass" class="text-input" type="password" autocomplete="new-password" placeholder="Optional">
+        </div>
+        <div>
+          <label class="field-label" for="opt-expire">Expires</label>
+          <select id="opt-expire" class="text-input">
+            <option value="0">Never</option>
+            <option value="3600">After 1 hour</option>
+            <option value="86400" selected>After 1 day</option>
+            <option value="604800">After 7 days</option>
+            <option value="2592000">After 30 days</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="opt-max">Download limit</label>
+          <select id="opt-max" class="text-input">
+            <option value="0">Unlimited</option>
+            <option value="1">1 download</option>
+            <option value="3">3 downloads</option>
+            <option value="10">10 downloads</option>
+            <option value="50">50 downloads</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="check"><input id="opt-encrypt" type="checkbox"> End-to-end encrypt</label>
+      <p class="hint">Encrypted in this browser; the key lives only in the link. Disables zip and preview. Received files are decrypted in the downloader's browser.</p>
+
+      <div class="action-row" style="margin-top:16px">
+        <button id="create" class="btn btn-primary" type="button" disabled>Create link</button>
+        <button id="clear-queue" class="btn btn-ghost" type="button" hidden>Clear</button>
+      </div>
+      <div id="up-progress" hidden>
+        <div class="progress-track"><div id="up-fill" class="progress-fill" style="width:0%"></div></div>
+        <p id="up-text" class="small-text muted"></p>
+      </div>
+      <div id="up-error" class="notice notice-error" hidden></div>
+    </section>
+
+    <section class="panel" id="live-panel" hidden>
+      <h2>Downloading now</h2>
+      <div id="live"></div>
+    </section>
+
+    <section style="margin-top:28px">
+      <h2>Shared links</h2>
+      <div id="shares" class="rows"><div class="empty">Nothing shared yet.</div></div>
+    </section>
+
+    <p class="foot">Add files from a terminal too: <span class="mono">node nep.js share &lt;file or folder&gt;</span></p>
+  </main>
+
+  <footer class="site-foot">
+    <span>nepTransfer</span>
+    <span>Free &amp; open source under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GNU GPL v3</a></span>
+    <a href="https://github.com/bdxoul/nepTransfer" target="_blank" rel="noopener">Source code</a>
+  </footer>
+
+  <dialog id="qr-dialog">
+    <img id="qr-img" class="qr" alt="QR code for the link">
+    <p id="qr-text" class="small-text muted mono" style="word-break:break-all"></p>
+    <form method="dialog" class="action-row" style="justify-content:flex-end;margin-top:10px"><button class="btn">Close</button></form>
+  </dialog>
+
+  <script src="/js/vendor/qrcode.js"></script>
+  <script src="/js/nepcrypto.js"></script>
+  <script src="/js/host.js"></script>
+</body>
+</html>

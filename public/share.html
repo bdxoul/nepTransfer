@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111110">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Download · nepTransfer</title>
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('nepTransfer.theme')==='light'?'light':'dark')}catch(e){}</script>
+</head>
+<body>
+  <header class="app-header">
+    <span class="brand">nepTransfer</span>
+    <div class="header-actions">
+      <button id="qr-btn" class="theme-toggle" type="button" hidden>QR</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <p id="loading" class="muted">Loading…</p>
+
+    <div id="error" class="center-card panel" hidden>
+      <h1>Link unavailable</h1>
+      <p id="error-text" class="muted" style="margin:6px 0 0"></p>
+    </div>
+
+    <form id="lock" class="center-card panel" hidden>
+      <h1 id="lock-title">Password required</h1>
+      <p class="muted" style="margin:4px 0 0">Enter the password you were given.</p>
+      <label class="field-label" for="pw">Password</label>
+      <input id="pw" class="text-input" type="password" autocomplete="current-password" required>
+      <div id="lock-error" class="notice notice-error" hidden></div>
+      <div class="action-row" style="margin-top:14px"><button class="btn btn-primary" type="submit">Unlock</button></div>
+    </form>
+
+    <section id="content" hidden>
+      <div class="share-head">
+        <h1 id="title"></h1>
+        <div id="summary" class="muted"></div>
+        <div id="tags" class="tags"></div>
+      </div>
+
+      <div class="action-row" id="all-row" hidden style="margin-bottom:12px">
+        <a id="zip" class="btn btn-primary" href="#">Download all (.zip)</a>
+      </div>
+      <div id="enc-note" class="notice" hidden></div>
+
+      <div id="files" class="rows"></div>
+      <p class="foot">Files are served directly from the sender's device.</p>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span>nepTransfer</span>
+    <span>Free &amp; open source under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GNU GPL v3</a></span>
+    <a href="https://github.com/bdxoul/nepTransfer" target="_blank" rel="noopener">Source code</a>
+  </footer>
+
+  <dialog id="qr-dialog">
+    <img id="qr-img" class="qr" alt="QR code for this page">
+    <form method="dialog" class="action-row" style="justify-content:flex-end;margin-top:10px"><button class="btn">Close</button></form>
+  </dialog>
+
+  <script src="/js/vendor/qrcode.js"></script>
+  <script src="/js/nepcrypto.js"></script>
+  <script src="/js/share.js"></script>
+</body>
+</html>

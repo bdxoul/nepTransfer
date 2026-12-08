@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="nepTransfer - self-hosted peer-to-peer file sharing" />
+  <meta name="theme-color" content="#0b0f14" />
+  <title>nepTransfer</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/">nepTransfer</a>
+    <div class="header-actions">
+      <span id="conn-status" class="status-pill" data-state="checking">Checking server…</span>
+      <span id="ws-status" class="status-pill" data-state="offline">Signalling offline</span>
+      <button id="install-pwa-btn" class="btn btn-primary" type="button" hidden>Install app</button>
+      <button id="toggle-dashboard-btn" class="theme-toggle" type="button" hidden>Full dashboard</button>
+      <button id="theme-toggle" class="theme-toggle" type="button">Light theme</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" aria-label="Main navigation">
+    <button class="tab active" type="button" data-view="home">Home</button>
+    <a class="tab" href="/host">Host</a>
+    <button class="tab" type="button" data-view="send">Send</button>
+    <button class="tab" type="button" data-view="receive">Receive</button>
+    <button class="tab" type="button" data-view="activity">Activity</button>
+    <button class="tab" type="button" data-view="settings">Settings</button>
+  </nav>
+
+  <main>
+    <section id="view-home" class="view active">
+      <h1>Share files</h1>
+      <p class="muted">Two ways: host files on this device and hand out a link, or send directly browser-to-browser.</p>
+      <div class="cards">
+        <article class="card">
+          <h2>Host on this device</h2>
+          <p>Serve files from this phone or computer. Links keep working while the server runs, with optional password, expiry and download limits.</p>
+          <a class="btn btn-primary" href="/host">Open host</a>
+        </article>
+        <article class="card">
+          <h2>Send directly</h2>
+          <p>Browser-to-browser over WebRTC, verified with SHA-256. Nothing is stored on the server; keep this page open.</p>
+          <button class="btn" type="button" data-goto="send">Send files</button>
+        </article>
+        <article class="card">
+          <h2>Receive files</h2>
+          <p>Open a direct-send link, or paste one here.</p>
+          <button class="btn" type="button" data-goto="receive">Receive</button>
+        </article>
+        <article class="card">
+          <h2>Active transfer</h2>
+          <p id="home-room-summary">No active room. Create or join a sharing link to connect peers.</p>
+          <p id="home-p2p-summary" class="muted small-text">WebRTC: idle | DataChannel: closed | Not connected</p>
+          <p id="home-transfer-summary" class="muted small-text">Transfer: idle</p>
+        </article>
+        <article class="card">
+          <h2>Recent activity</h2>
+          <p id="home-history-summary">No completed transfers yet.</p>
+          <button class="btn" type="button" data-goto="activity">View history</button>
+        </article>
+        <article class="card">
+          <h2>Connection</h2>
+          <p id="conn-status-text">Checking server…</p>
+          <p id="ws-status-text" class="muted">Signalling: connecting…</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="view-send" class="view">
+      <h1>Send directly</h1>
+      <p class="muted">Files go straight to the other browser. Keep this page open until they finish.</p>
+
+      <div class="panel">
+        <label class="field-label" for="device-name-input">Your device name (optional)</label>
+        <input id="device-name-input" class="text-input" type="text" maxlength="40" placeholder="e.g. Pixel Phone" />
+
+        <label class="field-label" for="file-input">Select files</label>
+        <input type="file" id="file-input" multiple />
+        <ul id="selected-files" class="file-list"></ul>
+      </div>
+
+      <div class="panel">
+        <div class="action-row">
+          <button id="create-room-btn" class="btn btn-primary" type="button">Create sharing link</button>
+          <button id="send-files-btn" class="btn btn-primary" type="button" hidden>Send selected files</button>
+          <button id="leave-send-room-btn" class="btn" type="button" hidden>Close room</button>
+        </div>
+
+        <div id="send-error" class="notice notice-error" hidden></div>
+
+        <div id="share-box" class="share-box" hidden>
+          <label class="field-label" for="share-link-input">Sharing link</label>
+          <div class="share-row">
+            <input id="share-link-input" class="text-input mono" type="text" readonly />
+            <button id="copy-link-btn" class="btn" type="button">Copy link</button>
+          </div>
+          <p id="copy-feedback" class="muted small-text" aria-live="polite"></p>
+        </div>
+
+        <div id="send-room-status" class="room-status" hidden>
+          <p id="send-status-text">Waiting for recipient…</p>
+          <p id="send-expiry-text" class="muted small-text"></p>
+          <ul id="send-peers-list" class="peer-list"></ul>
+
+          <div class="p2p-box">
+            <div class="p2p-row">
+              <span class="muted">WebRTC:</span>
+              <span id="send-p2p-state" class="badge">idle</span>
+              <span class="muted">Channel:</span>
+              <span id="send-dc-state" class="badge">closed</span>
+            </div>
+            <p id="send-route-text" class="small-text muted">Route: Not connected</p>
+            <div class="action-row">
+              <button id="send-ping-btn" class="btn" type="button" hidden>Test P2P ping</button>
+              <button id="send-restart-ice-btn" class="btn" type="button" hidden>Retry P2P</button>
+            </div>
+          </div>
+
+          <div id="send-transfer-box" class="transfer-box" hidden>
+            <p id="send-transfer-status" class="transfer-status-line"></p>
+            <div class="progress-track">
+              <div id="send-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="send-transfer-metrics" class="small-text muted"></p>
+            <div class="action-row">
+              <button id="send-pause-btn" class="btn" type="button" hidden>Pause</button>
+              <button id="send-resume-btn" class="btn btn-primary" type="button" hidden>Resume</button>
+              <button id="send-cancel-btn" class="btn btn-danger" type="button" hidden>Cancel</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-receive" class="view">
+      <h1 class="receive-title">Download Files</h1>
+      <p id="receive-subtitle" class="muted">No login required — connect to the sender link and tap download.</p>
+
+      <div id="receive-join-panel" class="panel">
+        <label class="field-label" for="receive-device-name-input">Your device name (optional)</label>
+        <input id="receive-device-name-input" class="text-input" type="text" maxlength="40" placeholder="e.g. Laptop" />
+
+        <label class="field-label" for="join-link-input">Sharing link or room ID</label>
+        <div class="share-row">
+          <input id="join-link-input" class="text-input mono" type="text" placeholder="Paste https://.../?room=... or room ID" />
+          <button id="join-room-btn" class="btn btn-primary" type="button">Join room</button>
+          <button id="leave-receive-room-btn" class="btn" type="button" hidden>Leave</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div id="receive-error" class="notice notice-error" hidden></div>
+
+        <div id="receive-room-status" class="room-status" style="margin-top: 0; padding-top: 0; border-top: none;" hidden>
+          <p id="receive-status-text">Connecting to sender…</p>
+          <p id="receive-expiry-text" class="muted small-text"></p>
+          <ul id="receive-peers-list" class="peer-list"></ul>
+
+          <div id="incoming-offer-box" class="offer-box" hidden>
+            <h2>Ready to download</h2>
+            <ul id="incoming-files-list" class="download-chip-list"></ul>
+            <div class="action-row">
+              <button id="accept-transfer-btn" class="btn btn-primary" type="button">
+                <span class="dl-icon" aria-hidden="true">&#8681;</span> Download files
+              </button>
+              <button id="reject-transfer-btn" class="btn" type="button">Decline</button>
+            </div>
+            <p id="receive-memory-note" class="muted small-text"></p>
+          </div>
+
+          <div id="receive-transfer-box" class="transfer-box" hidden>
+            <p id="receive-transfer-status" class="transfer-status-line"></p>
+            <div class="progress-track">
+              <div id="receive-progress-fill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <p id="receive-transfer-metrics" class="small-text muted"></p>
+            <div class="action-row">
+              <button id="receive-pause-btn" class="btn" type="button" hidden>Pause</button>
+              <button id="receive-resume-btn" class="btn btn-primary" type="button" hidden>Resume</button>
+              <button id="receive-cancel-btn" class="btn btn-danger" type="button" hidden>Cancel</button>
+            </div>
+          </div>
+
+          <div id="received-downloads-box" class="downloads-box" hidden>
+            <h2>Saved / ready files</h2>
+            <ul id="received-downloads-list" class="download-chip-list"></ul>
+          </div>
+
+          <div class="p2p-box">
+            <div class="p2p-row">
+              <span class="muted">WebRTC:</span>
+              <span id="receive-p2p-state" class="badge">idle</span>
+              <span class="muted">Channel:</span>
+              <span id="receive-dc-state" class="badge">closed</span>
+            </div>
+            <p id="receive-route-text" class="small-text muted">Route: Not connected</p>
+            <div class="action-row">
+              <button id="receive-ping-btn" class="btn" type="button" hidden>Test P2P ping</button>
+              <button id="receive-restart-ice-btn" class="btn" type="button" hidden>Retry P2P</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-activity" class="view">
+      <h1>Activity</h1>
+      <p class="muted">Transfer history is stored locally in your browser (metadata only; file contents are never stored on the server).</p>
+
+      <div class="panel">
+        <div class="action-row" style="justify-content: space-between;">
+          <h2 style="margin: 0;">Recent transfers</h2>
+          <button id="clear-history-btn" class="btn" type="button">Clear history</button>
+        </div>
+        <ul id="history-list" class="file-list">
+          <li class="muted">No transfer history yet.</li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <div class="action-row" style="justify-content: space-between;">
+          <h2 style="margin: 0;">Session log</h2>
+          <button id="clear-activity-btn" class="btn" type="button">Clear session log</button>
+        </div>
+        <ul id="activity-list" class="file-list">
+          <li class="muted">No session events yet.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view">
+      <h1>Settings</h1>
+      
+
+      <div class="panel">
+        <h2>General &amp; Transfers</h2>
+        <label class="field-label" for="settings-theme-select">Theme</label>
+        <select id="settings-theme-select" class="text-input">
+          <option value="dark">Dark (default)</option>
+          <option value="light">Light</option>
+        </select>
+
+        <label class="field-label" for="settings-device-name">Device name</label>
+        <input id="settings-device-name" class="text-input" type="text" maxlength="40" placeholder="e.g. My Android Phone" />
+
+        <label class="field-label" for="chunk-size-select">WebRTC chunk size</label>
+        <select id="chunk-size-select" class="text-input">
+          <option value="16384">16 KB (conservative)</option>
+          <option value="32768">32 KB</option>
+          <option value="65536">64 KB (recommended)</option>
+          <option value="131072">128 KB</option>
+          <option value="262144">256 KB (fast LAN)</option>
+        </select>
+      </div>
+
+      <div class="panel">
+        <h2>Connection (STUN / TURN)</h2>
+        <p class="muted small-text">Settings are saved only in this browser's local storage. TURN relays may carry encrypted file traffic when direct P2P fails; do not assume free public TURN servers are reliable.</p>
+
+        <label class="field-label" for="stun-urls-input">STUN server URLs (comma or newline separated)</label>
+        <textarea id="stun-urls-input" class="text-input mono" rows="2"></textarea>
+
+        <label class="field-label" for="turn-url-input">Optional TURN server URL</label>
+        <input id="turn-url-input" class="text-input mono" type="text" placeholder="turn:your-turn-host:3478?transport=udp" />
+
+        <label class="field-label" for="turn-username-input">TURN username (optional)</label>
+        <input id="turn-username-input" class="text-input" type="text" autocomplete="off" />
+
+        <label class="field-label" for="turn-credential-input">TURN credential / password (optional)</label>
+        <input id="turn-credential-input" class="text-input" type="password" autocomplete="new-password" />
+
+        <label class="field-label" for="ice-policy-select">ICE transport policy</label>
+        <select id="ice-policy-select" class="text-input">
+          <option value="all">All (direct P2P with TURN fallback)</option>
+          <option value="relay">Relay only (force TURN)</option>
+        </select>
+
+        <div id="settings-error" class="notice notice-error" hidden></div>
+        <div id="settings-saved" class="notice notice-ok" hidden></div>
+
+        <div class="action-row" style="margin-top: 12px;">
+          <button id="save-settings-btn" class="btn btn-primary" type="button">Save settings</button>
+          <button id="reset-settings-btn" class="btn" type="button">Reset STUN/TURN defaults</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Storage &amp; History</h2>
+        <p id="storage-info-text" class="muted">Checking browser storage quota…</p>
+        <div class="action-row" style="margin-top: 8px;">
+          <button id="settings-clear-history-btn" class="btn btn-danger" type="button">Clear transfer history</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Install as app</h2>
+        <p id="pwa-status-text" class="muted">Checking PWA support…</p>
+        <p class="muted small-text">Only the app shell and static UI assets are cached offline; private transferred files and session tokens are never cached. Installing the app offline lets the dashboard open, but worldwide peer-to-peer transfers still require an active internet connection and signalling server.</p>
+        <div class="action-row" style="margin-top: 8px;">
+          <button id="settings-install-pwa-btn" class="btn btn-primary" type="button" hidden>Install nepTransfer</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span>nepTransfer</span>
+    <span>Free &amp; open source under the <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener">GNU GPL v3</a></span>
+    <a href="https://github.com/bdxoul/nepTransfer" target="_blank" rel="noopener">Source code</a>
+  </footer>
+
+  <script src="js/webrtc.js"></script>
+  <script src="js/transfer.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
