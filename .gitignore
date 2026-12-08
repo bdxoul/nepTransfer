@@ -1,3 +1,4 @@
 shares/
 .nep/
 node_modules/
+android/build/

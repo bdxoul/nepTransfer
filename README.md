@@ -23,6 +23,7 @@ License: **GNU GPL v3** · Node.js 18+ · one dependency (`ws`)
   - [Linux / macOS](#linux--macos)
   - [Windows](#windows)
 - [Everyday use](#everyday-use)
+- [Android app](#android-app)
 - [Command reference](#command-reference)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
@@ -146,6 +147,23 @@ Then type your device's LAN address, for example `http://192.168.1.20:3000`, int
 5. **Stop sharing** a link with its button, or stop everything with `node nep.js stop`.
 
 The public address changes every time you start the tunnel; shares are kept, and their links switch to the new address automatically.
+
+## Android app
+
+`android/` contains a small companion app (no Gradle, plain Java). It uses the nepTransfer server you installed in Termux:
+
+- In any app (Gallery, Files, …), tap **Share → nepTransfer link**, or open the app and tap **Pick files**.
+- Optionally set a title, password, expiry and download limit, then tap **Create link**.
+- The app copies the files to `Download/nepTransfer/`, has Termux start the server and public tunnel **automatically** if they aren't running, and shows the link already copied, with Copy, Share and Open buttons.
+- It also has Start, Stop and status buttons, a shortcut to the Host page, and a shortcut to Termux's battery settings.
+
+Setup (once):
+1. Install Termux and nepTransfer as shown in [Android (Termux)](#android-termux).
+2. In Termux, run `mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties && termux-reload-settings`.
+3. Install the APK from the [Releases](https://github.com/bdxoul/nepTransfer/releases) page and allow it to "run commands in Termux" when asked.
+4. Set Termux's battery use to **Unrestricted**. On some phones (vivo, Xiaomi, Oppo and others), also allow auto-start and background activity. Otherwise Android closes Termux in the background and your links stop working.
+
+Build it yourself without Android Studio: you need `javac`, `aapt2`, `d8`, `apksigner` and `android.jar` (API 36). Compile `android/java`, link `android/AndroidManifest.xml` and `android/res` with aapt2, dex with d8, then sign.
 
 ## Command reference
 
