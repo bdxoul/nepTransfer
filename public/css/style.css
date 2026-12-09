@@ -564,3 +564,22 @@ dialog::backdrop { background: rgb(0 0 0 / 0.6); }
   .status-pill { font-size: 11px; }
   .panel { padding: 14px; }
 }
+
+/* text links */
+.text-share { padding: 14px; background: var(--surface); }
+.text-body { margin: 0 0 12px; padding: 12px; max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font: 13px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; user-select: text; }
+.text-input.area { min-height: 120px; resize: vertical; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+
+/* checksums */
+.sha-line { display: block; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--faint); font: 11px var(--mono); cursor: pointer; text-align: left; }
+.sha-line:hover { color: var(--muted); }
+
+/* host page: segmented switch (Files / Text) */
+.seg { display: inline-flex; margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.seg button { padding: 6px 14px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface-2, var(--line)); color: var(--text); }
+.inbox-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.inbox-item:first-child { border-top: 0; }
+.inbox-item .grow { flex: 1; min-width: 0; }
+.inbox-item .name { word-break: break-word; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

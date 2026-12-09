@@ -15,6 +15,7 @@ const path = require('path');
 
 const { createSignaling } = require('./signaling');
 const hosted = require('./hosted');
+const inbox = require('./inbox');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
@@ -75,8 +76,12 @@ function createAppServer(signalingOptions) {
     // Hosted shares (device serves files directly): /s/, /d/, /host, /api/shares
     let hp;
     try { hp = new URL(req.url, 'http://localhost').pathname; } catch (e) { hp = ''; }
-    if (/^\/(s|d)\/|^\/host$|^\/api\/(shares|public|info|live)(\/|$)/.test(hp)) {
+    if (/^\/(s|d)\/|^\/host$|^\/api\/(shares|public|info|live|settings)(\/|$)/.test(hp)) {
       try { if (hosted.handle(req, res, hp)) return; } catch (e) { return sendJSON(res, 500, { error: 'Internal error' }); }
+    }
+    // Inbox / receive links: /u/, /api/drop, /api/inbox(es)
+    if (/^\/u\/|^\/api\/(drop|inbox|inboxes)(\/|$)/.test(hp)) {
+      try { if (inbox.handle(req, res, hp)) return; } catch (e) { return sendJSON(res, 500, { error: 'Internal error' }); }
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendJSON(res, 405, { error: 'Method Not Allowed' });

@@ -132,7 +132,7 @@ test('Service worker caches only allowlisted app shell assets and never caches /
   let installPromise;
   listeners.install({ waitUntil(p) { installPromise = p; } });
   await installPromise;
-  const shellCache = cacheStore.get('neptransfer-shell-v3');
+  const shellCache = cacheStore.get('neptransfer-shell-v4');
   assert.ok(shellCache.has('/index.html'));
   assert.ok(shellCache.has('/js/transfer.js'));
 

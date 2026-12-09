@@ -28,15 +28,26 @@
     </div>
 
     <section class="panel">
-      <div id="drop" class="drop">
-        <div>Drop files here, or</div>
-        <div class="action-row">
-          <label class="btn btn-primary"><input id="pick-files" type="file" multiple hidden>Choose files</label>
-          <label class="btn"><input id="pick-folder" type="file" webkitdirectory multiple hidden>Choose folder</label>
-        </div>
+      <div class="seg" role="group" aria-label="What to share">
+        <button id="mode-files" type="button" aria-pressed="true">Files</button>
+        <button id="mode-text" type="button" aria-pressed="false">Text</button>
       </div>
 
-      <ul id="queue" class="file-list"></ul>
+      <div id="files-mode">
+        <div id="drop" class="drop">
+          <div>Drop files here, or</div>
+          <div class="action-row">
+            <label class="btn btn-primary"><input id="pick-files" type="file" multiple hidden>Choose files</label>
+            <label class="btn"><input id="pick-folder" type="file" webkitdirectory multiple hidden>Choose folder</label>
+          </div>
+        </div>
+        <ul id="queue" class="file-list"></ul>
+      </div>
+
+      <div id="text-mode" hidden>
+        <label class="field-label" for="opt-text">Text to share</label>
+        <textarea id="opt-text" class="text-input area" maxlength="500000" placeholder="A note, a snippet, an address… (up to 500 KB)"></textarea>
+      </div>
 
       <div class="grid-2">
         <div>
@@ -69,6 +80,9 @@
         </div>
       </div>
 
+      <label class="check" id="strip-row"><input id="opt-strip" type="checkbox" checked> Remove photo location &amp; camera info</label>
+      <p class="hint" id="strip-hint">Strips GPS, camera model, dates and comments from JPEG, PNG and WebP photos before sharing. Your originals are not changed.</p>
+
       <label class="check"><input id="opt-encrypt" type="checkbox"> End-to-end encrypt</label>
       <p class="hint">Encrypted in this browser; the key lives only in the link. Disables zip and preview. Received files are decrypted in the downloader's browser.</p>
 
@@ -93,6 +107,58 @@
       <div id="shares" class="rows"><div class="empty">Nothing shared yet.</div></div>
     </section>
 
+    <section style="margin-top:28px">
+      <h2>Inbox</h2>
+      <p class="lede">Make a receive link so others can send files to this device. Nothing is kept until you accept it.</p>
+      <div class="panel">
+        <div class="grid-2">
+          <div>
+            <label class="field-label" for="in-name">Title</label>
+            <input id="in-name" class="text-input" type="text" maxlength="120" placeholder="Send me files">
+          </div>
+          <div>
+            <label class="field-label" for="in-pass">Password</label>
+            <input id="in-pass" class="text-input" type="password" autocomplete="new-password" placeholder="Optional">
+          </div>
+          <div>
+            <label class="field-label" for="in-expire">Open for</label>
+            <select id="in-expire" class="text-input">
+              <option value="3600">1 hour</option>
+              <option value="86400" selected>1 day</option>
+              <option value="604800">7 days</option>
+              <option value="0">Until I close it</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="in-max">Max file size</label>
+            <select id="in-max" class="text-input">
+              <option value="104857600">100 MB</option>
+              <option value="1073741824" selected>1 GB</option>
+              <option value="5368709120">5 GB</option>
+              <option value="0">No limit</option>
+            </select>
+          </div>
+        </div>
+        <div class="action-row" style="margin-top:16px">
+          <button id="in-create" class="btn btn-primary" type="button">Create receive link</button>
+        </div>
+        <div id="in-error" class="notice notice-error" hidden></div>
+      </div>
+      <p id="in-dir" class="small-text muted"></p>
+      <div id="inboxes" class="rows"><div class="empty">No receive links yet.</div></div>
+    </section>
+
+    <section class="panel" style="margin-top:28px">
+      <div class="switch-row">
+        <div>
+          <div class="row-title">Notify me</div>
+          <div id="notify-info" class="small-text muted" style="margin:2px 0 0">When someone finishes a download or sends you a file.</div>
+        </div>
+        <label class="check" style="margin:0"><input id="opt-notify" type="checkbox"> On</label>
+      </div>
+      <div class="action-row" style="margin-top:10px"><button id="notify-test" class="btn btn-sm" type="button">Send a test notification</button></div>
+    </section>
+
     <p class="foot">Add files from a terminal too: <span class="mono">node nep.js share &lt;file or folder&gt;</span></p>
   </main>
 
@@ -110,6 +176,8 @@
 
   <script src="/js/vendor/qrcode.js"></script>
   <script src="/js/nepcrypto.js"></script>
+  <script src="/js/strip.js"></script>
   <script src="/js/host.js"></script>
+  <script src="/js/host-inbox.js"></script>
 </body>
 </html>

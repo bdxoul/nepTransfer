@@ -8,6 +8,7 @@
   var queue = [];
   var publicUrl = '';
   var busy = false;
+  var mode = 'files'; // or 'text'
 
   // ---------- utils ----------
 
@@ -113,7 +114,27 @@
     for (var i = 0; i < list.length; i++) queue.push(list[i]);
     renderQueue();
   }
+  function setMode(m) {
+    mode = m;
+    $('mode-files').setAttribute('aria-pressed', String(m === 'files'));
+    $('mode-text').setAttribute('aria-pressed', String(m === 'text'));
+    $('files-mode').hidden = m !== 'files';
+    $('text-mode').hidden = m !== 'text';
+    $('strip-row').hidden = $('strip-hint').hidden = m !== 'files';
+    renderQueue();
+  }
+  $('mode-files').addEventListener('click', function () { setMode('files'); });
+  $('mode-text').addEventListener('click', function () { setMode('text'); $('opt-text').focus(); });
+  $('opt-text').addEventListener('input', function () { renderQueue(); });
+
   function renderQueue() {
+    if (mode === 'text') {
+      var len = new Blob([$('opt-text').value]).size;
+      $('create').disabled = busy || !$('opt-text').value.trim() || len > 512 * 1024;
+      $('create').textContent = len > 512 * 1024 ? 'Text is too long (max 512 KB)' : 'Create text link';
+      $('clear-queue').hidden = true;
+      return;
+    }
     var ul = $('queue');
     ul.innerHTML = '';
     var total = 0;
@@ -166,29 +187,65 @@
     $('up-text').textContent = label + ' · ' + size(done) + ' of ' + size(total);
   }
 
+  /** Remove GPS/camera metadata from photos in the browser, before anything is uploaded. */
+  function cleanFiles(files, report) {
+    if (!$('opt-strip').checked || !window.NepStrip) return Promise.resolve({ files: files, stripped: 0 });
+    var out = [];
+    var stripped = 0;
+    var chain = Promise.resolve();
+    files.forEach(function (f) {
+      chain = chain.then(function () {
+        if (!NepStrip.supported(f.name) || f.size > NepStrip.MAX_SIZE) { out.push(f); return; }
+        report('Removing photo info from ' + f.name);
+        return f.arrayBuffer().then(function (buf) {
+          var clean = NepStrip.strip(new Uint8Array(buf), f.name);
+          if (!clean) { out.push(f); return; }
+          stripped++;
+          var nf = new File([clean], f.name, { type: f.type, lastModified: f.lastModified });
+          if (f.webkitRelativePath) { try { Object.defineProperty(nf, 'webkitRelativePath', { value: f.webkitRelativePath }); } catch (e) { /* ignore */ } }
+          out.push(nf);
+        }, function () { out.push(f); });
+      });
+    });
+    return chain.then(function () { return { files: out, stripped: stripped }; });
+  }
+
   $('create').addEventListener('click', function () {
-    if (!queue.length || busy) return;
+    var isText = mode === 'text';
+    if (busy || (isText ? !$('opt-text').value.trim() : !queue.length)) return;
     busy = true;
     showError('');
     renderQueue();
-    var files = queue.slice();
+    var textValue = $('opt-text').value;
+    var files = isText ? [new File([textValue], 'text.txt', { type: 'text/plain' })] : queue.slice();
     var encrypt = $('opt-encrypt').checked;
-    var total = files.reduce(function (a, f) { return a + f.size; }, 0);
+    var total = 0;
     var done = 0;
+    var stripped = 0;
     var token, keyObj;
 
-    var title = $('opt-name').value.trim() ||
-      (files.length === 1 ? files[0].name : (files[0].webkitRelativePath ? files[0].webkitRelativePath.split('/')[0] : files.length + ' files'));
+    var title = $('opt-name').value.trim() || (isText
+      ? (textValue.trim().split('\n')[0].slice(0, 60) || 'Text')
+      : (files.length === 1 ? files[0].name : (files[0].webkitRelativePath ? files[0].webkitRelativePath.split('/')[0] : files.length + ' files')));
 
-    var start = encrypt ? NepCrypto.newKey() : Promise.resolve(null);
-    start.then(function (k) {
+    (isText ? Promise.resolve({ files: files, stripped: 0 }) : cleanFiles(files, function (t) {
+      $('up-progress').hidden = false;
+      $('up-text').textContent = t;
+    })).then(function (c) {
+      files = c.files;
+      stripped = c.stripped;
+      total = files.reduce(function (a, f) { return a + f.size; }, 0);
+      return encrypt ? NepCrypto.newKey() : null;
+    }).then(function (k) {
       keyObj = k;
       return api('POST', '/api/shares', {
         name: title,
         password: $('opt-pass').value,
         expiresIn: Number($('opt-expire').value),
         maxDownloads: Number($('opt-max').value),
-        encrypted: encrypt
+        encrypted: encrypt,
+        kind: isText ? 'text' : 'files',
+        stripped: stripped
       });
     }).then(function (r) {
       token = r.token;
@@ -201,10 +258,10 @@
       return api('POST', '/api/shares/' + token + '/publish');
     }).then(function () {
       if (keyObj) saveKey(token, keyObj.text);
-      queue = [];
+      if (isText) $('opt-text').value = ''; else queue = [];
       $('opt-name').value = '';
       $('opt-pass').value = '';
-      $('up-text').textContent = 'Link ready.';
+      $('up-text').textContent = 'Link ready' + (stripped ? ' · photo info removed from ' + stripped + ' file' + (stripped > 1 ? 's' : '') : '') + '.';
       $('up-fill').style.width = '100%';
       return loadShares().then(function () {
         var link = linkFor(token);
@@ -309,6 +366,8 @@
       if (s.expiresAt) tags.appendChild(el('span', 'tag', until(s.expiresAt)));
       if (s.password) tags.appendChild(el('span', 'tag', 'password'));
       if (s.encrypted) tags.appendChild(el('span', 'tag', 'encrypted'));
+      if (s.kind === 'text') tags.appendChild(el('span', 'tag', 'text'));
+      if (s.stripped) tags.appendChild(el('span', 'tag', 'photo info removed'));
       if (s.maxDownloads && s.downloads >= s.maxDownloads) tags.appendChild(el('span', 'tag warn', 'limit reached'));
       var missingKey = s.encrypted && !keys()[s.token];
       if (missingKey) tags.appendChild(el('span', 'tag warn', 'key not in this browser'));
@@ -336,6 +395,30 @@
       };
       actions.appendChild(del);
       row.appendChild(actions);
+
+      var hashes = s.files.filter(function (f) { return f.sha256; });
+      if (hashes.length && s.kind !== 'text') {
+        var hd = el('details');
+        hd.dataset.token = s.token + ':sha';
+        if (open[s.token + ':sha']) hd.open = true;
+        hd.style.marginTop = '10px';
+        var hs = el('summary', 'small-text muted', 'SHA-256 checksums');
+        hs.style.cursor = 'pointer';
+        hd.appendChild(hs);
+        var hl = el('ul', 'log');
+        hashes.slice(0, 50).forEach(function (f) {
+          var li = el('li');
+          li.appendChild(el('span', '', f.name));
+          var code = el('span', '', f.sha256);
+          code.style.whiteSpace = 'normal';
+          code.style.wordBreak = 'break-all';
+          code.style.fontSize = '11px';
+          li.appendChild(code);
+          hl.appendChild(li);
+        });
+        hd.appendChild(hl);
+        row.appendChild(hd);
+      }
 
       if (s.log.length) {
         var d = el('details');
@@ -383,6 +466,34 @@
       });
     }).catch(function () {});
   }
+
+  // ---------- notifications ----------
+
+  function showNotify(st) {
+    $('opt-notify').checked = !!st.notify;
+    var how = {
+      termux: 'Shown by Termux (needs the Termux:API app).',
+      linux: 'Shown as a desktop notification.',
+      macos: 'Shown as a macOS notification.',
+      windows: 'Shown as a Windows notification.',
+      custom: 'Sent with your NEP_NOTIFY_CMD.'
+    }[st.notifyMethod];
+    $('notify-info').textContent = 'When someone finishes a download or sends you a file. ' +
+      (how || 'No notifier found on this device. On Android install Termux:API (F-Droid) and run "pkg install termux-api"; on Linux install notify-send.');
+  }
+  api('GET', '/api/settings').then(showNotify).catch(function () {});
+  $('opt-notify').addEventListener('change', function () {
+    api('POST', '/api/settings', { notify: $('opt-notify').checked }).then(showNotify).catch(function (e) { showError(e.message); });
+  });
+  $('notify-test').addEventListener('click', function () {
+    api('POST', '/api/settings', { notify: true, test: true }).then(function (st) {
+      showNotify(st);
+      $('notify-test').textContent = 'Sent — check your notifications';
+      setTimeout(function () { $('notify-test').textContent = 'Send a test notification'; }, 3000);
+    }).catch(function (e) { showError(e.message); });
+  });
+
+  window.NepHost = { copy: copy, showQr: showQr, base: base, api: api, size: size, ago: ago, until: until, el: el };
 
   loadInfo().then(loadShares);
   setInterval(loadLive, 1000);

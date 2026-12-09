@@ -13,7 +13,8 @@
  *
  * Owner (only from this device: loopback and not forwarded by a tunnel/proxy):
  *   GET  /host, GET /api/info, GET /api/shares, GET /api/live
- *   POST /api/shares                    {name, expiresIn, maxDownloads, password, encrypted}
+ *   GET/POST /api/settings              {notify}
+ *   POST /api/shares                    {name, expiresIn, maxDownloads, password, encrypted, kind: 'files'|'text'}
  *   POST /api/shares/<t>/files          headers X-Filename, X-Plain-Size -> {index}
  *   POST /api/shares/<t>/files/<i>/append   raw body (call repeatedly for chunked/encrypted uploads)
  *   POST /api/shares/<t>/publish
@@ -24,6 +25,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zip = require('./zip');
+const notifier = require('./notify');
+const NepStrip = require('../public/js/strip');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR = path.resolve(process.env.NEP_DATA_DIR || path.join(ROOT, 'shares'));
@@ -32,6 +35,8 @@ const DB_FILE = path.join(DATA_DIR, 'shares.json');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const LOG_LIMIT = 100;
 const DRAFT_TTL_MS = 24 * 3600 * 1000;
+const TEXT_LIMIT = 512 * 1024;
+notifier.init(DATA_DIR);
 
 // ---------- storage ----------
 
@@ -197,6 +202,7 @@ function newShare(opts) {
     downloads: 0,
     pass,
     encrypted: !!opts.encrypted,
+    kind: opts.kind === 'text' ? 'text' : 'files',
     published: !!opts.published,
     files: [],
     log: []
@@ -248,8 +254,104 @@ function addShare(paths, opts) {
     const name = uniqueName(rec, safeName(f.name));
     rec.files.push({ path: f.abs, name, size, mime: mimeOf(name), owned: false });
   }
+  if (opts.strip) rec.stripped = stripShare(token);
   save();
+  hashSoon();
   return Object.assign({ token }, rec);
+}
+
+/** Share a piece of text (a note, a snippet) as its own link. */
+function addText(text, opts) {
+  text = String(text || '');
+  if (!text.trim()) throw new Error('Nothing to share: the text is empty');
+  if (Buffer.byteLength(text) > TEXT_LIMIT) throw new Error('Text is too long (max 512 KB). Share it as a file instead.');
+  opts = Object.assign({}, opts, { published: true, encrypted: false, kind: 'text' });
+  if (!opts.name) opts.name = text.trim().split('\n')[0].slice(0, 60) || 'Text';
+  const token = newShare(opts);
+  const rec = load()[token];
+  const dir = path.join(DATA_DIR, 'files', token);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, '0');
+  fs.writeFileSync(file, text);
+  rec.files.push({ path: file, name: 'text.txt', size: Buffer.byteLength(text), mime: 'text/plain', owned: true });
+  save();
+  hashSoon();
+  return Object.assign({ token }, rec);
+}
+
+/**
+ * Remove photo metadata (GPS, camera, dates) from JPEG/PNG/WebP files of a share.
+ * Originals are never modified: a cleaned copy is stored with the share instead.
+ * Returns how many files were cleaned.
+ */
+function stripShare(token) {
+  const rec = load()[token];
+  if (!rec || rec.encrypted) return 0;
+  let n = 0;
+  rec.files.forEach((f, i) => {
+    if (!NepStrip.supported(f.name) || f.size > NepStrip.MAX_SIZE) return;
+    let out;
+    try { out = NepStrip.strip(fs.readFileSync(f.path), f.name); } catch (e) { return; }
+    if (!out) return;
+    const dir = path.join(DATA_DIR, 'files', token);
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, 'clean-' + i);
+    fs.writeFileSync(dest, out);
+    if (f.owned && f.path !== dest) { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } }
+    f.path = dest;
+    f.size = out.length;
+    f.owned = true;
+    f.sha256 = null;
+    n++;
+  });
+  return n;
+}
+
+// ---------- SHA-256 checksums (computed in the background, one file at a time) ----------
+
+let hashing = false;
+let hashTimer = null;
+function hashSoon() {
+  if (hashTimer || hashing) return;
+  hashTimer = setTimeout(() => { hashTimer = null; hashNext(); }, 200);
+  hashTimer.unref();
+}
+function hashNext() {
+  const db = load();
+  let job = null;
+  for (const t of Object.keys(db)) {
+    const r = db[t];
+    if (!r.published || r.encrypted) continue;
+    for (const f of r.files) {
+      let st;
+      try { st = fs.statSync(f.path); } catch (e) { continue; }
+      const stamp = st.size + ':' + st.mtimeMs;
+      if (f.sha256 && f.hashStamp === stamp) continue;
+      job = { token: t, path: f.path, stamp };
+      break;
+    }
+    if (job) break;
+  }
+  if (!job) { hashing = false; return; }
+  hashing = true;
+  const h = crypto.createHash('sha256');
+  const s = fs.createReadStream(job.path);
+  s.on('data', (c) => h.update(c));
+  s.on('error', () => { hashing = false; });
+  s.on('end', () => {
+    const digest = h.digest('hex');
+    const r = load()[job.token];
+    const f = r && r.files.find((x) => x.path === job.path);
+    if (f) { f.sha256 = digest; f.hashStamp = job.stamp; save(true); }
+    setImmediate(hashNext);
+  });
+}
+function fileHash(f) {
+  if (!f.sha256) return null;
+  try {
+    const st = fs.statSync(f.path);
+    return f.hashStamp === st.size + ':' + st.mtimeMs ? f.sha256 : null;
+  } catch (e) { return null; }
 }
 
 function removeShare(token) {
@@ -271,6 +373,7 @@ function sweep() {
     const staleDraft = !r.published && now - Date.parse(r.created) > DRAFT_TTL_MS;
     if (expired(r) || staleDraft) removeShare(t);
   }
+  hashSoon();
 }
 const sweepTimer = setInterval(() => { try { sweep(); } catch (e) { /* ignore */ } }, 60000);
 sweepTimer.unref();
@@ -296,6 +399,9 @@ function track(req, res, token, rec, label, total) {
     r.log.unshift({ time: new Date().toISOString(), file: label, who: entry.who, country: entry.country, bytes: entry.sent, total, complete: entry.sent >= total, secs: Math.round((Date.now() - entry.started) / 1000) });
     r.log.length = Math.min(r.log.length, LOG_LIMIT);
     save(true);
+    if (entry.sent >= total && total > 0) {
+      notifier.notify('Downloaded: ' + label, r.name + ' · ' + humanSize(total) + ' · ' + entry.who + (entry.country ? ' (' + entry.country + ')' : ''));
+    }
   });
   return (n) => {
     entry.sent += n;
@@ -314,6 +420,13 @@ function liveList() {
 
 // ---------- public handlers ----------
 
+function humanSize(n) {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+}
+
 function contentDisposition(type, name) {
   const base = path.basename(name);
   return type + '; filename="' + base.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') + '"; filename*=UTF-8\'\'' + encodeURIComponent(base);
@@ -321,17 +434,19 @@ function contentDisposition(type, name) {
 
 function publicMeta(req, token, rec) {
   const left = rec.maxDownloads ? Math.max(0, rec.maxDownloads - rec.downloads) : null;
-  const base = { name: rec.name, encrypted: rec.encrypted, expiresAt: rec.expiresAt, downloadsLeft: left };
+  const base = { name: rec.name, kind: rec.kind || 'files', encrypted: rec.encrypted, expiresAt: rec.expiresAt, downloadsLeft: left };
   if (!unlocked(req, token, rec)) return Object.assign(base, { locked: true });
   const files = rec.files.map((f, i) => ({
     index: i, name: f.name, size: f.plainSize != null ? f.plainSize : f.size, mime: f.mime,
-    preview: !rec.encrypted && !rec.maxDownloads ? previewKind(f.mime) : null
+    preview: !rec.encrypted && !rec.maxDownloads ? previewKind(f.mime) : null,
+    sha256: rec.encrypted ? null : fileHash(f)
   }));
+  if (!rec.encrypted && files.some((f) => !f.sha256)) hashSoon();
   return Object.assign(base, {
     locked: false,
     files,
     totalSize: files.reduce((a, f) => a + f.size, 0),
-    zip: !rec.encrypted && files.length > 1
+    zip: !rec.encrypted && files.length > 1 && rec.kind !== 'text'
   });
 }
 
@@ -441,8 +556,8 @@ function ownerList() {
     const r = db[t];
     return {
       token: t, name: r.name, created: r.created, expiresAt: r.expiresAt, maxDownloads: r.maxDownloads,
-      downloads: r.downloads, password: !!r.pass, encrypted: r.encrypted,
-      files: r.files.map((f) => ({ name: f.name, size: f.plainSize != null ? f.plainSize : f.size })),
+      downloads: r.downloads, password: !!r.pass, encrypted: r.encrypted, kind: r.kind || 'files', stripped: r.stripped || 0,
+      files: r.files.map((f) => ({ name: f.name, size: f.plainSize != null ? f.plainSize : f.size, sha256: r.encrypted ? null : fileHash(f) })),
       totalSize: r.files.reduce((a, f) => a + (f.plainSize != null ? f.plainSize : f.size), 0),
       log: r.log.slice(0, 20)
     };
@@ -455,14 +570,27 @@ function handleOwner(req, res, p) {
   if (p === '/api/info' && req.method === 'GET') return json(res, 200, { publicUrl: publicUrl() });
   if (p === '/api/shares' && req.method === 'GET') return json(res, 200, ownerList());
   if (p === '/api/live' && req.method === 'GET') return json(res, 200, liveList());
+  if (p === '/api/settings' && req.method === 'GET') return json(res, 200, Object.assign(notifier.settings(), { notifyMethod: notifier.method() }));
+  if (p === '/api/settings' && req.method === 'POST') {
+    return readJson(req, (err, body) => {
+      if (err) return json(res, 400, { error: 'Bad JSON' });
+      const patch = {};
+      if (typeof body.notify === 'boolean') patch.notify = body.notify;
+      const s = notifier.setSettings(patch);
+      if (body.test) notifier.notify('nepTransfer', 'Notifications are working.');
+      json(res, 200, Object.assign(s, { notifyMethod: notifier.method() }));
+    });
+  }
 
   if (p === '/api/shares' && req.method === 'POST') {
     return readJson(req, (err, body) => {
       if (err) return json(res, 400, { error: 'Bad JSON' });
       const token = newShare({
         name: body.name, expiresIn: body.expiresIn, maxDownloads: body.maxDownloads,
-        password: body.password ? String(body.password).slice(0, 200) : '', encrypted: !!body.encrypted
+        password: body.password ? String(body.password).slice(0, 200) : '', encrypted: !!body.encrypted,
+        kind: body.kind
       });
+      if (body.stripped) load()[token].stripped = Math.max(0, Number(body.stripped) || 0);
       json(res, 201, { token });
     });
   }
@@ -506,8 +634,10 @@ function handleOwner(req, res, p) {
     const rec = load()[m[1]];
     if (!rec) return json(res, 404, { error: 'No such share' });
     if (!rec.files.length) return json(res, 400, { error: 'No files uploaded' });
+    if (rec.kind === 'text' && (rec.files.length !== 1 || rec.files[0].size > TEXT_LIMIT + 65536)) return json(res, 400, { error: 'Text is too long (max 512 KB)' });
     rec.published = true;
     save();
+    hashSoon();
     return json(res, 200, { token: m[1], page: '/s/' + m[1] });
   }
 
@@ -520,7 +650,7 @@ function handleOwner(req, res, p) {
 /** Returns true if handled. */
 function handle(req, res, p) {
   let m;
-  if (p === '/host' || p === '/api/info' || p === '/api/live' || p.startsWith('/api/shares')) {
+  if (p === '/host' || p === '/api/info' || p === '/api/live' || p === '/api/settings' || p.startsWith('/api/shares')) {
     if (!isOwner(req)) { json(res, 403, { error: 'Managing shares only works on the host device itself (http://localhost)' }); return true; }
     handleOwner(req, res, p);
     return true;
@@ -570,4 +700,8 @@ function handle(req, res, p) {
   return false;
 }
 
-module.exports = { handle, addShare, removeShare, newShare, load, reload, sweep, publicUrl, DATA_DIR, STATE_DIR };
+module.exports = {
+  handle, addShare, addText, stripShare, removeShare, newShare, load, reload, sweep, publicUrl, hashSoon, DATA_DIR, STATE_DIR,
+  // shared with the inbox (receive links)
+  util: { json, readJson, isOwner, clientIp, maskIp, safeName, hashPassword, allowAttempt, unlocked, authToken, cookieName, mimeOf, previewKind, contentDisposition, humanSize, servePage, notifier }
+};

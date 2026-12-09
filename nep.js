@@ -7,9 +7,14 @@
  *   node nep.js start [--port 3000] [--local]   start server + public tunnel in the background
  *   node nep.js stop                            stop both
  *   node nep.js status                          show what is running and the public URL
- *   node nep.js share <file|folder>... [--expire 1h] [--max 3] [--password pw] [--name "Holiday"]
+ *   node nep.js share <file|folder>... [--expire 1h] [--max 3] [--password pw] [--name "Holiday"] [--keep-meta]
+ *   node nep.js share --text "some text" [same options]   share a piece of text
  *   node nep.js list                            list shares with their links
  *   node nep.js remove <token|all>              stop sharing
+ *   node nep.js receive [--name t] [--expire 1d] [--max-size 1g] [--password pw]   make a receive (upload) link
+ *   node nep.js inbox                           list receive links and files waiting
+ *   node nep.js accept <id|all> | reject <id|all>
+ *   node nep.js notify on|off|test
  */
 
 const fs = require('fs');
@@ -42,7 +47,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) out[k] = true;
+      if (next === undefined || next.startsWith('--') || k === 'keep-meta' || k === 'local') out[k] = true;
       else { out[k] = next; i++; }
     } else out._.push(a);
   }
@@ -254,15 +259,26 @@ function linkBase() {
 
 function share(args) {
   const hosted = require('./server/hosted');
-  if (!args._.length) { console.log('Usage: node nep.js share <file|folder>... [--expire 2h] [--max 5] [--password pw] [--name label]'); process.exitCode = 1; return; }
-  const rec = hosted.addShare(args._, {
+  const opts = {
     name: typeof args.name === 'string' ? args.name : '',
     expiresIn: parseDuration(args.expire),
     maxDownloads: Number(args.max) || 0,
-    password: typeof args.password === 'string' ? args.password : ''
-  });
+    password: typeof args.password === 'string' ? args.password : '',
+    strip: !args['keep-meta']
+  };
+  if (args.text !== undefined) {
+    let text = typeof args.text === 'string' ? args.text : args._.join(' ');
+    if (text === '-' || (args.text === true && !args._.length)) text = fs.readFileSync(0, 'utf8'); // from stdin
+    const rec = hosted.addText(text, opts);
+    console.log(linkBase() + '/s/' + rec.token);
+    console.log('  text, ' + rec.files[0].size + ' bytes' + (rec.expiresAt ? ', expires ' + new Date(rec.expiresAt).toLocaleString() : '') +
+      (rec.maxDownloads ? ', max ' + rec.maxDownloads + ' views' : '') + (rec.pass ? ', password protected' : ''));
+    return;
+  }
+  if (!args._.length) { console.log('Usage: node nep.js share <file|folder>... [--expire 2h] [--max 5] [--password pw] [--name label] [--keep-meta]\n       node nep.js share --text "some text"'); process.exitCode = 1; return; }
+  const rec = hosted.addShare(args._, opts);
   console.log(linkBase() + '/s/' + rec.token);
-  console.log('  ' + rec.files.length + ' file(s)' +
+  console.log('  ' + rec.files.length + ' file(s)' + (rec.stripped ? ', photo info removed from ' + rec.stripped : '') +
     (rec.expiresAt ? ', expires ' + new Date(rec.expiresAt).toLocaleString() : '') +
     (rec.maxDownloads ? ', max ' + rec.maxDownloads + ' downloads' : '') +
     (rec.pass ? ', password protected' : ''));
@@ -294,6 +310,88 @@ function remove(args) {
   console.log('Removed ' + tokens.length + ' share(s).');
 }
 
+// ---------- inbox & notifications (through the running server) ----------
+
+function api(method, p, body) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : '';
+    const req = http.request({ host: '127.0.0.1', port: port(), method, path: p, headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {} }, (res) => {
+      const c = [];
+      res.on('data', (d) => c.push(d));
+      res.on('end', () => {
+        let j = {};
+        try { j = JSON.parse(Buffer.concat(c).toString() || '{}'); } catch (e) { /* ignore */ }
+        if (res.statusCode >= 400) reject(new Error(j.error || 'HTTP ' + res.statusCode)); else resolve(j);
+      });
+    });
+    req.on('error', () => reject(new Error('The server is not running. Start it with: node nep.js start')));
+    req.end(data);
+  });
+}
+
+function parseSize(s) {
+  if (!s || s === true) return 0;
+  const m = /^(\d+(?:\.\d+)?)\s*(k|m|g|t)?b?$/i.exec(String(s).trim());
+  if (!m) throw new Error('Bad --max-size "' + s + '" (examples: 500m, 2g)');
+  return Math.round(Number(m[1]) * Math.pow(1024, { k: 1, m: 2, g: 3, t: 4 }[(m[2] || 'm').toLowerCase()]));
+}
+function human(n) {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+}
+
+async function receive(args) {
+  const r = await api('POST', '/api/inboxes', {
+    name: typeof args.name === 'string' ? args.name : '',
+    password: typeof args.password === 'string' ? args.password : '',
+    expiresIn: args.expire === undefined ? 86400 : parseDuration(args.expire),
+    maxSize: args['max-size'] === undefined ? 1024 * 1024 * 1024 : parseSize(args['max-size'])
+  });
+  console.log(linkBase() + '/u/' + r.token);
+  console.log('  Anyone with this link can send you files. Review them with: node nep.js inbox');
+}
+
+async function inboxList() {
+  const d = await api('GET', '/api/inboxes');
+  if (!d.boxes.length) return console.log('No receive links. Make one with: node nep.js receive');
+  for (const b of d.boxes) {
+    console.log((b.expired ? '(closed) ' : '') + linkBase() + '/u/' + b.token + '   ' + b.name);
+    const pending = b.items.filter((i) => i.status === 'pending');
+    if (!pending.length) console.log('  nothing waiting');
+    for (const i of pending) console.log('  [' + i.id + '] ' + i.name + '  ' + human(i.size) + (i.from ? '  from ' + i.from : '') + '  ' + i.who);
+  }
+  console.log('Accepted files go to ' + d.receivedDir);
+}
+
+async function decide(args, what) {
+  const target = args._[0];
+  if (!target) { console.log('Usage: node nep.js ' + what + ' <id|all>'); process.exitCode = 1; return; }
+  if (target === 'all') {
+    const r = await api('POST', '/api/inbox/' + what + '-all', {});
+    return console.log((what === 'accept' ? 'Saved ' : 'Deleted ') + r.count + ' file(s)' + (r.dir ? ' to ' + r.dir : '') + '.');
+  }
+  const d = await api('GET', '/api/inboxes');
+  for (const b of d.boxes) {
+    const it = b.items.find((i) => i.status === 'pending' && i.id.startsWith(target));
+    if (it) {
+      const r = await api('POST', '/api/inbox/' + b.token + '/' + it.id + '/' + what);
+      return console.log(what === 'accept' ? 'Saved to ' + r.savedAs : 'Deleted ' + it.name);
+    }
+  }
+  console.log('No waiting file with id ' + target);
+}
+
+async function notifyCmd(args) {
+  const v = args._[0];
+  let st;
+  if (v === 'on' || v === 'off') st = await api('POST', '/api/settings', { notify: v === 'on' });
+  else if (v === 'test') st = await api('POST', '/api/settings', { notify: true, test: true });
+  else st = await api('GET', '/api/settings');
+  console.log('Notifications ' + (st.notify ? 'on' : 'off') + ' (' + (st.notifyMethod || 'no notifier found: on Termux run "pkg install termux-api" and install the Termux:API app') + ')');
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -305,6 +403,11 @@ async function main() {
     case 'list': case 'ls': return list();
     case 'remove': case 'rm': return remove(args);
     case 'url': return console.log(read(F.url) || '(no tunnel running)');
+    case 'receive': return receive(args);
+    case 'inbox': return inboxList();
+    case 'accept': return decide(args, 'accept');
+    case 'reject': return decide(args, 'reject');
+    case 'notify': return notifyCmd(args);
     default:
       console.log([
         'nepTransfer - share files from this device',
@@ -312,9 +415,14 @@ async function main() {
         '  node nep.js start [--port 3000] [--local]   start server + public link (background)',
         '  node nep.js stop                            stop everything',
         '  node nep.js status                          show state and public URL',
-        '  node nep.js share <file|folder>... [--expire 2h] [--max 5] [--password pw] [--name label]',
+        '  node nep.js share <file|folder>... [--expire 2h] [--max 5] [--password pw] [--name label] [--keep-meta]',
+        '  node nep.js share --text "hello"            share a piece of text (or --text - to read stdin)',
         '  node nep.js list                            list shares',
         '  node nep.js remove <token|all>              stop sharing',
+        '  node nep.js receive [--expire 1d] [--max-size 1g] [--password pw] [--name label]   receive link',
+        '  node nep.js inbox                           files people sent you',
+        '  node nep.js accept <id|all> / reject <id|all>',
+        '  node nep.js notify on|off|test              download & inbox notifications',
         '',
         'Manage shares in a browser on this device: http://localhost:' + port() + '/host',
         'Platform: ' + os.platform() + '/' + process.arch + (IS_TERMUX ? ' (Termux)' : '')

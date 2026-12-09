@@ -51,6 +51,14 @@ License: **GNU GPL v3** · Node.js 18+ · one dependency (`ws`)
 - **Live stats**: who is downloading right now (partial IP and country), speed, progress and history.
 - **End-to-end encryption** (optional): AES-256-GCM in the browser. The key lives only in the link (`#k=…`), so your server and the tunnel only see ciphertext.
 - Share files **in place** from the terminal without copying them.
+- **Text links**: share a note, address or snippet instead of a file. The receiver sees it with **Copy text** and **Save as .txt**. Password, expiry, view limits and encryption all work.
+- **Photo privacy**: GPS location, camera model, dates and comments are removed from JPEG, PNG and WebP photos before sharing. This is on by default. Image data isn't re-encoded, rotation and colour profiles are kept, and your originals are never changed.
+- **SHA-256 checksums** on the download page (tap to copy) and the Host page, so people can check a file arrived intact.
+- **Notifications** when someone finishes a download or sends you a file. This uses Termux:API on Android, notify-send on Linux, and the built-in notifications on macOS and Windows.
+
+**Inbox (receive files)**
+- Create a **receive link**. Anyone with it can send files to your device from a browser, with an optional password, open time and size limit per file.
+- Uploads are sent in pieces, so large files get through the tunnel. Each file waits in a holding area until you **Accept** it (moved to `Download/nepTransfer/Received` on Android) or **Reject** it (deleted). You can look at a file first.
 
 **Direct send (browser to browser)**
 - WebRTC DataChannels with STUN/TURN settings.
@@ -97,7 +105,7 @@ The public link uses [`cloudflared`](https://developers.cloudflare.com/cloudflar
 2. Open Termux and run:
    ```bash
    pkg update -y
-   pkg install -y nodejs git cloudflared
+   pkg install -y nodejs git cloudflared termux-api   # termux-api: optional, for notifications
    termux-setup-storage            # allow access to your files (tap Allow)
    git clone https://github.com/bdxoul/nepTransfer.git
    cd nepTransfer
@@ -111,6 +119,7 @@ Tips for Android:
 - Turn off battery optimisation for Termux (Settings → Apps → Termux → Battery → Unrestricted), so Android doesn't kill it.
 - `node nep.js start` takes a wake lock automatically, and `stop` releases it.
 - Your phone's files are under `~/storage/` (for example `~/storage/downloads`, `~/storage/dcim`).
+- For download and inbox notifications, also install the **Termux:API** app from [F-Droid](https://f-droid.org/packages/com.termux.api/), then run `node nep.js notify test`.
 
 ### Linux / macOS
 
@@ -161,7 +170,10 @@ The public address changes every time you start the tunnel; shares are kept, and
 - The app copies the files to `Download/nepTransfer/`, has Termux start the server and public tunnel **automatically** if they aren't running, and shows the link already copied, with Copy, Share and Open buttons.
 - If Termux isn't installed, it links you to Termux on F-Droid.
 - **Updates itself**: it checks GitHub Releases every 12 hours (or via **Check for updates**), then downloads and installs the new APK after you confirm.
-- It also has Start, Stop and status buttons, a shortcut to the Host page, and a shortcut to Termux's battery settings.
+- **Share text**: type or paste in the app, or share text from any app to nepTransfer, and you get a text link.
+- **Remove photo location & camera info** (on by default) before photos are shared.
+- **Inbox**: tap **Create receive link** to let others send you files. Waiting files appear in the app with **View**, **Accept** and **Reject**.
+- It also has Start, Stop and status buttons, a shortcut to the Host page, a shortcut to Termux's battery settings, and a link to Termux:API for notifications.
 
 Setup (once):
 1. Install Termux and nepTransfer as shown in [Android (Termux)](#android-termux).
@@ -206,6 +218,12 @@ Then set Termux's battery use to **Unrestricted**, so Android doesn't close the 
 | `node nep.js list` | Lists links, downloads, expiry and tokens |
 | `node nep.js remove <token\|all>` | Stops sharing. Shares created on the command line keep their original files; copies made by uploads are deleted |
 | `node nep.js url` | Prints the current public URL |
+| `node nep.js share --text "hello"` | Shares a piece of text (`--text -` reads it from stdin) |
+| `--keep-meta` (with `share`) | Shares photos as they are, without removing location and camera info |
+| `node nep.js receive [--expire 1d] [--max-size 1g] [--password pw] [--name label]` | Creates a receive (upload) link |
+| `node nep.js inbox` | Lists receive links and the files waiting in them |
+| `node nep.js accept <id\|all>` / `reject <id\|all>` | Keeps (moves to the Received folder) or deletes waiting files |
+| `node nep.js notify on\|off\|test` | Turns notifications on or off, or sends a test one |
 
 `share` options: `--expire 30m|2h|7d|1w`, `--max <n>`, `--password <pw>`, `--name "<title>"`.
 
@@ -221,6 +239,9 @@ Shortcut: add `alias nep="node ~/nepTransfer/nep.js"` to `~/.bashrc`, then use `
 | `NEP_PUBLIC_URL` | (from the tunnel) | Force the public base URL used in links, e.g. behind your own reverse proxy |
 | `NEP_DATA_DIR` | `./shares` | Where uploaded files and `shares.json` are stored |
 | `NEP_STATE_DIR` | `./.nep` | PID files, logs (`server.log`, `tunnel.log`) and the current URL |
+| `NEP_RECEIVED_DIR` | `~/storage/downloads/nepTransfer/Received` (Termux), `~/Downloads/nepTransfer Received` | Where accepted inbox files go |
+| `NEP_NOTIFY_CMD` | (auto) | Your own notification command; it gets `NEP_TITLE` and `NEP_BODY` |
+| `NEP_NO_NOTIFY` | (unset) | Set to turn notifications off completely |
 
 ## Security and privacy
 
@@ -228,6 +249,8 @@ Shortcut: add `alias nep="node ~/nepTransfer/nep.js"` to `~/.bashrc`, then use `
 - **Managing shares** (adding, listing, deleting, stats) only works from the host device itself: the request must come from loopback and not through the tunnel or a proxy. People on the internet can only download.
 - **Passwords** are scrypt-hashed. A correct password sets an HttpOnly, SameSite cookie for 24 hours. Each IP and link gets 8 tries per 10 minutes.
 - **Encryption:** in hosted mode without E2E, file data passes through Cloudflare's tunnel over TLS. Turn on **End-to-end encrypt** for private files: encryption happens in your browser, and the key never reaches any server.
+- **Inbox:** files people send you stay in a holding area (`shares/inbox/`) until you accept them. Each upload needs a secret key, can't go over its announced size, and is refused when free space runs low. Viewing a waiting file never runs it: it's shown as plain data under a sandbox.
+- **Photo metadata:** stripping covers JPEG, PNG and WebP. HEIC photos and videos keep their metadata, so convert them or turn on encryption if that matters.
 - **Safety:** received files are never executed. Downloads are sent as `application/octet-stream` with `nosniff`, and previews run under a sandboxing Content-Security-Policy.
 - **Anonymity:** Quick Tunnel addresses are random, need no account and change on every start. A permanent named tunnel needs a Cloudflare account and a domain, which can be traced back to you. That's why it isn't the default.
 - Downloaders appear in your stats only as a partial IP (`203.0.x.x`) plus country.

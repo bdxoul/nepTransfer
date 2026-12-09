@@ -105,7 +105,91 @@
 
     var box = $('files');
     box.innerHTML = '';
+    if (meta.kind === 'text' && meta.files.length === 1) {
+      $('summary').textContent = 'Text · ' + size(meta.totalSize);
+      box.appendChild(textBox(meta.files[0]));
+      return;
+    }
     meta.files.forEach(function (f) { box.appendChild(fileRow(f)); });
+  }
+
+  // ---------- text links ----------
+
+  function textBox(f) {
+    var wrap = el('div', 'text-share');
+    var pre = el('pre', 'text-body', 'Loading…');
+    var actions = el('div', 'action-row');
+    var copyBtn = el('button', 'btn btn-primary btn-sm', 'Copy text');
+    copyBtn.type = 'button';
+    copyBtn.disabled = true;
+    var save = el('button', 'btn btn-sm', 'Save as .txt');
+    save.type = 'button';
+    save.disabled = true;
+    actions.appendChild(copyBtn);
+    actions.appendChild(save);
+    wrap.appendChild(pre);
+    wrap.appendChild(actions);
+
+    var got = meta.encrypted
+      ? (!keyText || !NepCrypto.available()
+          ? Promise.reject(new Error('Can\'t decrypt: ' + (keyText ? 'open the link over https' : 'the link is missing its key')))
+          : Promise.all([NepCrypto.importKey(keyText), fetch(fileUrl(f), { credentials: 'same-origin' })]).then(function (r) {
+              if (!r[1].ok) return r[1].json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'HTTP ' + r[1].status); });
+              var parts = [];
+              return NepCrypto.decryptStream(r[0], r[1], f.size, function (c) { parts.push(c); }, function () {}).then(function () { return new Blob(parts).text(); });
+            }))
+      : fetch(fileUrl(f), { credentials: 'same-origin' }).then(function (r) {
+          if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'HTTP ' + r.status); });
+          return r.text();
+        });
+
+    got.then(function (text) {
+      pre.textContent = text;
+      copyBtn.disabled = false;
+      save.disabled = false;
+      copyBtn.onclick = function () {
+        var ok = function () { copyBtn.textContent = 'Copied'; setTimeout(function () { copyBtn.textContent = 'Copy text'; }, 1500); };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, function () { selectAll(pre); });
+        else selectAll(pre);
+      };
+      save.onclick = function () {
+        var url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+        var a = el('a');
+        a.href = url;
+        a.download = (meta.name || 'text').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) + '.txt';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      };
+    }).catch(function (e) {
+      pre.textContent = e.message || 'Could not load the text.';
+      pre.style.color = 'var(--err)';
+    });
+    return wrap;
+  }
+
+  function selectAll(node) {
+    var r = document.createRange();
+    r.selectNodeContents(node);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  // ---------- checksum ----------
+
+  function checksumLine(f) {
+    var line = el('button', 'sha-line');
+    line.type = 'button';
+    line.title = 'SHA-256 checksum — tap to copy. Compare it with the sender\'s to be sure the file is intact.';
+    line.textContent = 'SHA-256 ' + f.sha256.slice(0, 16) + '…' + f.sha256.slice(-8);
+    line.onclick = function () {
+      var done = function () { line.textContent = 'SHA-256 copied'; setTimeout(function () { line.textContent = 'SHA-256 ' + f.sha256.slice(0, 16) + '…' + f.sha256.slice(-8); }, 1500); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(f.sha256).then(done, function () { prompt('SHA-256', f.sha256); });
+      else prompt('SHA-256', f.sha256);
+    };
+    return line;
   }
 
   function fileRow(f) {
@@ -115,6 +199,7 @@
     grow.appendChild(el('div', 'name', f.name));
     var sz = el('div', 'size', size(f.size));
     grow.appendChild(sz);
+    if (f.sha256) grow.appendChild(checksumLine(f));
     row.appendChild(grow);
 
     var previewBox = null;

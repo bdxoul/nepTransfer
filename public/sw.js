@@ -10,7 +10,7 @@
  *    still require an active network connection and signalling server.
  */
 
-const CACHE_NAME = 'neptransfer-shell-v3';
+const CACHE_NAME = 'neptransfer-shell-v4';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -61,7 +61,7 @@ self.addEventListener('fetch', (event) => {
 
   // Never intercept or cache signalling, health, or API requests.
   if (url.pathname === '/ws' || url.pathname === '/health' || url.pathname === '/host' ||
-      /^\/(api|s|d)\//.test(url.pathname)) {
+      /^\/(api|s|d|u)\//.test(url.pathname)) {
     return;
   }
 

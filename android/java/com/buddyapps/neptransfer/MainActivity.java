@@ -29,6 +29,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -59,6 +60,9 @@ public class MainActivity extends Activity {
     static final String BASH = "/data/data/com.termux/files/usr/bin/bash";
     static final String PERM = "com.termux.permission.RUN_COMMAND";
     static final String FDROID_TERMUX = "https://f-droid.org/packages/com.termux/";
+    static final String FDROID_TERMUX_API = "https://f-droid.org/packages/com.termux.api/";
+    static final String TERMUX_API = "com.termux.api";
+    static final String LOCAL = "http://127.0.0.1:3000";
     static final String RELEASES_API = "https://api.github.com/repos/bdxoul/nepTransfer/releases/latest";
     static final String ACTION_INSTALL_STATUS = "com.buddyapps.neptransfer.INSTALL_STATUS";
     static final String SETUP_CMD = "mkdir -p ~/.termux && grep -q '^allow-external-apps' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps = true' >> ~/.termux/termux.properties; termux-reload-settings";
@@ -88,7 +92,19 @@ public class MainActivity extends Activity {
     ProgressBar progress;
     LinearLayout resultCard, setupCard, updateCard;
     TextView versionText;
-    LinearLayout batteryTip;
+    LinearLayout batteryTip, notifyTip, inboxList;
+    EditText textIn;
+    CheckBox stripIn;
+    TextView inboxStatus;
+    boolean resumed = false;
+    boolean createInboxAfterStart = false;
+    final Runnable inboxPoll = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            loadInbox();
+            ui.postDelayed(this, 8000);
+        }
+    };
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -124,8 +140,28 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        resumed = false;
+        ui.removeCallbacks(inboxPoll);
+    }
+
+    /** Termux:API is what shows "someone downloaded your file" notifications. */
+    void updateNotifyTip() {
+        if (notifyTip == null) return;
+        boolean dismissed = getSharedPreferences("nep", MODE_PRIVATE).getBoolean("notifyTipDismissed", false);
+        boolean have = false;
+        try { getPackageManager().getPackageInfo(TERMUX_API, 0); have = true; } catch (Exception ignored) { }
+        notifyTip.setVisibility(dismissed || have ? View.GONE : View.VISIBLE);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        ui.removeCallbacks(inboxPoll);
+        ui.post(inboxPoll);
+        updateNotifyTip();
         updateBatteryTip();
         // Only re-check after returning from the permission prompt or Termux setup.
         if (needsRecheck && checkSetup()) { needsRecheck = false; refreshStatus(); }
@@ -142,7 +178,9 @@ public class MainActivity extends Activity {
         String action = intent.getAction();
         if (Intent.ACTION_SEND.equals(action)) {
             Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
             if (u != null) { pending.clear(); pending.add(u); }
+            else if (shared != null && textIn != null) { pending.clear(); textIn.setText(shared); }
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if (list != null) { pending.clear(); pending.addAll(list); }
@@ -330,6 +368,22 @@ public class MainActivity extends Activity {
             updateBatteryTip();
         });
         updateBatteryTip();
+        notifyTip = new LinearLayout(this);
+        notifyTip.setOrientation(LinearLayout.VERTICAL);
+        notifyTip.addView(text("Get a notification when someone downloads your file or sends you one: install the Termux:API app from F-Droid (free).", 13, C_MUTED), fill(14));
+        LinearLayout nrow = row();
+        Button getApi = button("Get Termux:API", false);
+        Button ndismiss = button("Dismiss", false);
+        nrow.addView(getApi, wrap(0, 0));
+        nrow.addView(ndismiss, wrap(8, 0));
+        notifyTip.addView(nrow, fill(8));
+        server.addView(notifyTip, fill(0));
+        getApi.setOnClickListener(v -> openUrl(FDROID_TERMUX_API));
+        ndismiss.setOnClickListener(v -> {
+            getSharedPreferences("nep", MODE_PRIVATE).edit().putBoolean("notifyTipDismissed", true).apply();
+            updateNotifyTip();
+        });
+        updateNotifyTip();
         root.addView(server, fill(18));
 
         // share card
@@ -347,6 +401,20 @@ public class MainActivity extends Activity {
             startActivityForResult(i, REQ_PICK);
         });
 
+        share.addView(label("…or share text instead"));
+        textIn = input("Type or paste a note, address, snippet…", false);
+        textIn.setSingleLine(false);
+        textIn.setMinLines(3);
+        textIn.setMaxLines(8);
+        textIn.setGravity(Gravity.TOP);
+        textIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        share.addView(textIn, fill(0));
+        textIn.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void afterTextChanged(android.text.Editable e) { showPending(); }
+        });
+
         share.addView(label("Link title (optional)"));
         titleIn = input("e.g. Holiday photos", false);
         share.addView(titleIn, fill(0));
@@ -359,6 +427,16 @@ public class MainActivity extends Activity {
         share.addView(label("Download limit"));
         maxIn = spinner(MAX_LABELS, 0);
         share.addView(maxIn, fill(0));
+        stripIn = new CheckBox(this);
+        stripIn.setText("Remove photo location & camera info");
+        stripIn.setTextColor(C_TEXT);
+        stripIn.setTextSize(14);
+        stripIn.setChecked(getSharedPreferences("nep", MODE_PRIVATE).getBoolean("strip", true));
+        stripIn.setButtonTintList(android.content.res.ColorStateList.valueOf(C_ACCENT));
+        stripIn.setOnCheckedChangeListener((b, on) -> getSharedPreferences("nep", MODE_PRIVATE).edit().putBoolean("strip", on).apply());
+        share.addView(stripIn, fill(12));
+        TextView stripHint = text("GPS, camera model and dates are removed from shared JPEG, PNG and WebP photos. Your originals stay as they are.", 12, 0xFF6E6E69);
+        share.addView(stripHint, fill(0));
 
         createBtn = button("Create link", true);
         createBtn.setEnabled(false);
@@ -403,6 +481,19 @@ public class MainActivity extends Activity {
         });
         open.setOnClickListener(v -> openUrl(lastLink));
         root.addView(resultCard, fill(18));
+
+        // inbox card
+        LinearLayout inbox = card();
+        inbox.addView(heading("Inbox"));
+        inboxStatus = text("Let others send files to this phone. You accept or reject each file.", 14, C_MUTED);
+        inbox.addView(inboxStatus);
+        Button newInbox = button("Create receive link", false);
+        inbox.addView(newInbox, wrap(0, 12));
+        newInbox.setOnClickListener(v -> createInbox());
+        inboxList = new LinearLayout(this);
+        inboxList.setOrientation(LinearLayout.VERTICAL);
+        inbox.addView(inboxList, fill(4));
+        root.addView(inbox, fill(18));
 
         // more
         Button host = button("Open Host page (stats, encryption, manage links)", false);
@@ -453,14 +544,19 @@ public class MainActivity extends Activity {
         msg.setTextColor(color);
     }
 
+    boolean hasText() { return textIn != null && textIn.getText().toString().trim().length() > 0; }
+
     void showPending() {
         if (pending.isEmpty()) {
             filesText.setText("Share a file to “nepTransfer link” from any app, or pick files here.");
             filesText.setTextColor(C_MUTED);
-            createBtn.setEnabled(false);
-            createBtn.setAlpha(0.5f);
+            boolean t = hasText();
+            createBtn.setText(t ? "Create text link" : "Create link");
+            createBtn.setEnabled(t);
+            createBtn.setAlpha(t ? 1f : 0.5f);
             return;
         }
+        createBtn.setText("Create link");
         StringBuilder sb = new StringBuilder();
         long total = 0;
         int n = 0;
@@ -808,7 +904,7 @@ public class MainActivity extends Activity {
             showSetup("Install nepTransfer in Termux",
                     "Open Termux, paste the copied command and press Enter. It downloads nepTransfer to ~/nepTransfer.",
                     "Copy command & open Termux", v -> {
-                        copy("pkg install -y nodejs git cloudflared && termux-setup-storage; git clone https://github.com/bdxoul/nepTransfer.git ~/nepTransfer && cd ~/nepTransfer && npm install --omit=dev");
+                        copy("pkg install -y nodejs git cloudflared termux-api && termux-setup-storage; git clone https://github.com/bdxoul/nepTransfer.git ~/nepTransfer && cd ~/nepTransfer && npm install --omit=dev");
                         Intent i = getPackageManager().getLaunchIntentForPackage(TERMUX);
                         if (i != null) startActivity(i);
                     });
@@ -826,7 +922,11 @@ public class MainActivity extends Activity {
                 publicUrl = m.find() ? m.group() : "";
                 boolean serverUp = out.contains("Server   running") || out.contains("Server running") || out.contains("already running");
                 if ("stop".equals(tag)) { refreshStatus(); return; }
-                if ("start".equals(tag)) { refreshStatus(); return; }
+                if ("start".equals(tag)) {
+                    if (createInboxAfterStart) { createInboxAfterStart = false; ui.postDelayed(this::createInbox, 500); }
+                    refreshStatus();
+                    return;
+                }
                 if (serverUp) {
                     statusText.setText(publicUrl.isEmpty()
                             ? "Running on this phone only (no public link yet)"
@@ -845,7 +945,7 @@ public class MainActivity extends Activity {
                     lastLink = m.group(1);
                     resultLink.setText(lastLink);
                     String info = "";
-                    Matcher i2 = Pattern.compile("\\n\\s+(\\d+ file\\(s\\)[^\\n]*)").matcher(out);
+                    Matcher i2 = Pattern.compile("\\n\\s+((?:\\d+ file\\(s\\)|text,)[^\\n]*)").matcher(out);
                     if (i2.find()) info = i2.group(1);
                     if (lastLink.startsWith("http://localhost")) {
                         info += (info.isEmpty() ? "" : "\n") + "No public link: the tunnel did not start. This link only works on this phone. Tap Start and share again.";
@@ -858,6 +958,7 @@ public class MainActivity extends Activity {
                     resultCard.setVisibility(View.VISIBLE);
                     setMsg("Link ready.", C_OK);
                     copy(lastLink);
+                    if (pending.isEmpty() && textIn != null) textIn.setText("");
                     pending.clear();
                     showPending();
                     setMsg("Link ready and copied.", C_OK);
@@ -871,7 +972,7 @@ public class MainActivity extends Activity {
     }
 
     void setBusy(boolean busy) {
-        createBtn.setEnabled(!busy && !pending.isEmpty());
+        createBtn.setEnabled(!busy && (!pending.isEmpty() || hasText()));
         createBtn.setAlpha(createBtn.isEnabled() ? 1f : 0.5f);
         pickBtn.setEnabled(!busy);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -880,7 +981,8 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- create link
 
     void createLink() {
-        if (pending.isEmpty() || !checkSetup()) return;
+        if (!checkSetup()) return;
+        if (pending.isEmpty()) { if (hasText()) createTextLink(); return; }
         final List<Uri> uris = new ArrayList<>(pending);
         final String title = titleIn.getText().toString().trim();
         final String pass = passIn.getText().toString();
@@ -900,6 +1002,7 @@ public class MainActivity extends Activity {
                 if (!pass.isEmpty()) cmd.append(" --password ").append(q(pass));
                 if (!exp.isEmpty()) cmd.append(" --expire ").append(exp);
                 if (!max.isEmpty()) cmd.append(" --max ").append(max);
+                if (!stripIn.isChecked()) cmd.append(" --keep-meta");
                 ui.post(() -> {
                     progress.setIndeterminate(true);
                     runNep("share", cmd.toString(), "Starting server and creating the link… (first start can take ~30 s)");
@@ -909,6 +1012,165 @@ public class MainActivity extends Activity {
                     setBusy(false);
                     setMsg("Copy failed: " + e.getMessage(), C_ERR);
                 });
+            }
+        }).start();
+    }
+
+    void createTextLink() {
+        String t = textIn.getText().toString();
+        if (t.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 500 * 1024) { setMsg("Text is too long (max 500 KB). Share it as a file.", C_ERR); return; }
+        StringBuilder cmd = new StringBuilder("node nep.js start >/dev/null 2>&1; printf '%s' ").append(q(t)).append(" | node nep.js share --text -");
+        String title = titleIn.getText().toString().trim();
+        String pass = passIn.getText().toString();
+        String exp = EXPIRE_VALUES[expireIn.getSelectedItemPosition()];
+        String max = MAX_VALUES[maxIn.getSelectedItemPosition()];
+        if (!title.isEmpty()) cmd.append(" --name ").append(q(title));
+        if (!pass.isEmpty()) cmd.append(" --password ").append(q(pass));
+        if (!exp.isEmpty()) cmd.append(" --expire ").append(exp);
+        if (!max.isEmpty()) cmd.append(" --max ").append(max);
+        setBusy(true);
+        progress.setIndeterminate(true);
+        runNep("share", cmd.toString(), "Creating the text link…");
+    }
+
+    // ---------------------------------------------------------------- inbox (talks to the local server directly)
+
+    /** HTTP to the server on this phone. Loopback requests count as the owner. */
+    static org.json.JSONObject local(String method, String path, String body) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(LOCAL + path).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(2500);
+        c.setReadTimeout(60000);
+        if (body != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream o = c.getOutputStream()) { o.write(body.getBytes("UTF-8")); }
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        StringBuilder sb = new StringBuilder();
+        if (in != null) {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, "UTF-8"))) {
+                String line; while ((line = r.readLine()) != null) sb.append(line);
+            }
+        }
+        org.json.JSONObject j = sb.length() > 0 ? new org.json.JSONObject(sb.toString()) : new org.json.JSONObject();
+        if (code >= 400) throw new Exception(j.optString("error", "HTTP " + code));
+        return j;
+    }
+
+    void createInbox() {
+        if (!checkSetup()) return;
+        inboxStatus.setText("Creating receive link…");
+        new Thread(() -> {
+            try {
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("name", "Send me files");
+                body.put("expiresIn", 86400);
+                body.put("maxSize", 1073741824L);
+                String token = local("POST", "/api/inboxes", body.toString()).getString("token");
+                String base = local("GET", "/api/info", null).optString("publicUrl", "");
+                String link = (base.isEmpty() ? LOCAL : base) + "/u/" + token;
+                ui.post(() -> {
+                    lastLink = link;
+                    resultLink.setText(link);
+                    resultInfo.setText(base.isEmpty()
+                            ? "No public link yet, so this only works on this phone. Tap Start, then create the receive link again."
+                            : "Anyone with this link can send you files for 1 day (up to 1 GB each). Nothing is kept until you accept it below.");
+                    resultInfo.setTextColor(base.isEmpty() ? C_ERR : C_MUTED);
+                    resultCard.setVisibility(View.VISIBLE);
+                    copy(link);
+                    loadInbox();
+                });
+            } catch (java.io.IOException e) {
+                ui.post(() -> {
+                    createInboxAfterStart = true;
+                    inboxStatus.setText("Starting the server first…");
+                    runNep("start", "node nep.js start", "Starting server and public link…");
+                });
+            } catch (Exception e) {
+                ui.post(() -> inboxStatus.setText("Could not create the link: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    void loadInbox() {
+        if (inboxList == null) return;
+        new Thread(() -> {
+            try {
+                org.json.JSONObject d = local("GET", "/api/inboxes", null);
+                ui.post(() -> renderInbox(d));
+            } catch (Exception e) {
+                ui.post(() -> {
+                    inboxList.removeAllViews();
+                    inboxStatus.setText("Let others send files to this phone. You accept or reject each file.");
+                });
+            }
+        }).start();
+    }
+
+    void renderInbox(org.json.JSONObject d) {
+        inboxList.removeAllViews();
+        org.json.JSONArray boxes = d.optJSONArray("boxes");
+        int open = 0, waiting = 0;
+        for (int i = 0; boxes != null && i < boxes.length(); i++) {
+            org.json.JSONObject b = boxes.optJSONObject(i);
+            if (!b.optBoolean("expired")) open++;
+            org.json.JSONArray items = b.optJSONArray("items");
+            for (int k = 0; items != null && k < items.length(); k++) {
+                org.json.JSONObject it = items.optJSONObject(k);
+                if (!"pending".equals(it.optString("status"))) continue;
+                waiting++;
+                inboxList.addView(inboxRow(b.optString("token"), it), fill(10));
+            }
+        }
+        String dir = d.optString("receivedDir", "").replaceFirst("^.*/storage/downloads", "Download");
+        inboxStatus.setText(waiting > 0
+                ? waiting + (waiting == 1 ? " file is" : " files are") + " waiting. Accepted files go to " + dir + "."
+                : open > 0 ? open + (open == 1 ? " receive link is" : " receive links are") + " open. Nothing waiting yet."
+                : "Let others send files to this phone. You accept or reject each file.");
+        inboxStatus.setTextColor(waiting > 0 ? C_TEXT : C_MUTED);
+    }
+
+    View inboxRow(String token, org.json.JSONObject it) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setBackground(box(C_BG, C_LINE));
+        r.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView name = text(it.optString("name"), 15, C_TEXT);
+        r.addView(name);
+        String from = it.optString("from", "");
+        r.addView(text(human(it.optLong("size")) + (from.isEmpty() ? "" : " · from " + from) + " · " + it.optString("who"), 12, C_MUTED));
+        LinearLayout b = row();
+        String id = it.optString("id");
+        String path = "/api/inbox/" + token + "/" + id;
+        Button view = button(it.isNull("preview") ? "Download" : "View", false);
+        Button ok = button("Accept", true);
+        Button no = button("Reject", false);
+        no.setTextColor(C_ERR);
+        b.addView(view, wrap(0, 0));
+        b.addView(ok, wrap(8, 0));
+        b.addView(no, wrap(8, 0));
+        r.addView(b, fill(8));
+        view.setOnClickListener(v -> openUrl("http://localhost:3000" + path + "/file" + (it.isNull("preview") ? "" : "?inline=1")));
+        ok.setOnClickListener(v -> decide(path + "/accept", ok, no, true));
+        no.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setMessage("Delete “" + it.optString("name") + "”?")
+                .setPositiveButton("Delete", (dlg, w) -> decide(path + "/reject", ok, no, false))
+                .setNegativeButton("Cancel", null).show());
+        return r;
+    }
+
+    void decide(String path, Button ok, Button no, boolean accept) {
+        ok.setEnabled(false);
+        no.setEnabled(false);
+        new Thread(() -> {
+            try {
+                org.json.JSONObject j = local("POST", path, null);
+                String saved = j.optString("savedAs", "").replaceFirst("^.*/storage/downloads", "Download");
+                ui.post(() -> { toast(accept ? "Saved to " + saved : "Deleted"); loadInbox(); });
+            } catch (Exception e) {
+                ui.post(() -> { ok.setEnabled(true); no.setEnabled(true); toast("Failed: " + e.getMessage()); });
             }
         }).start();
     }
