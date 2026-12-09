@@ -58,7 +58,7 @@ License: **GNU GPL v3** · Node.js 18+ · one dependency (`ws`)
 
 **Inbox (receive files)**
 - Create a **receive link**. Anyone with it can send files to your device from a browser, with an optional password, open time and size limit per file.
-- Uploads are sent in pieces, so large files get through the tunnel. Each file waits in a holding area until you **Accept** it (moved to `Download/nepTransfer/Received` on Android) or **Reject** it (deleted). You can look at a file first.
+- Uploads are sent in pieces, so large files get through the tunnel. Each file waits in a holding area until you **Accept** it (saved to your **Download** folder and shown in Files/Gallery right away) or **Reject** it (deleted). You can look at a file first.
 
 **Direct send (browser to browser)**
 - WebRTC DataChannels with STUN/TURN settings.
@@ -239,7 +239,7 @@ Shortcut: add `alias nep="node ~/nepTransfer/nep.js"` to `~/.bashrc`, then use `
 | `NEP_PUBLIC_URL` | (from the tunnel) | Force the public base URL used in links, e.g. behind your own reverse proxy |
 | `NEP_DATA_DIR` | `./shares` | Where uploaded files and `shares.json` are stored |
 | `NEP_STATE_DIR` | `./.nep` | PID files, logs (`server.log`, `tunnel.log`) and the current URL |
-| `NEP_RECEIVED_DIR` | `~/storage/downloads/nepTransfer/Received` (Termux), `~/Downloads/nepTransfer Received` | Where accepted inbox files go |
+| `NEP_RECEIVED_DIR` | `~/storage/downloads` (the phone's Download folder) on Termux, `~/Downloads` elsewhere | Where accepted inbox files go |
 | `NEP_NOTIFY_CMD` | (auto) | Your own notification command; it gets `NEP_TITLE` and `NEP_BODY` |
 | `NEP_NO_NOTIFY` | (unset) | Set to turn notifications off completely |
 

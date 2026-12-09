@@ -38,10 +38,33 @@ const RESERVE_BYTES = 200 * 1024 * 1024; // always leave this much free space
 function receivedDir() {
   if (process.env.NEP_RECEIVED_DIR) return path.resolve(process.env.NEP_RECEIVED_DIR);
   const termuxDl = path.join(os.homedir(), 'storage', 'downloads');
-  if (fs.existsSync(termuxDl)) return path.join(termuxDl, 'nepTransfer', 'Received');
+  if (fs.existsSync(termuxDl)) return termuxDl; // the phone's Download folder
   const dl = path.join(os.homedir(), 'Downloads');
-  if (fs.existsSync(dl)) return path.join(dl, 'nepTransfer Received');
+  if (fs.existsSync(dl)) return dl;
   return path.join(__dirname, '..', 'received');
+}
+
+/** "/data/data/com.termux/files/home/storage/downloads/a.jpg" -> "Download/a.jpg" */
+function friendly(p) {
+  if (!p) return p;
+  const home = os.homedir();
+  return p
+    .replace(/^.*\/storage\/downloads(?=\/|$)/, 'Download')
+    .replace(/^\/(?:storage\/emulated\/0|sdcard)\//, '')
+    .replace(home + path.sep, '~' + path.sep);
+}
+
+/** Tell Android about the new file so it shows up in Files/Gallery right away. */
+function mediaScan(file) {
+  const scan = ['termux-media-scan'].map((n) => (process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, n)).find((x) => fs.existsSync(x)))[0];
+  if (!scan) return;
+  try {
+    const c = require('child_process').spawn(scan, [file], { stdio: 'ignore' });
+    c.on('error', () => {});
+    const t = setTimeout(() => { try { c.kill(); } catch (e) { /* gone */ } }, 15000);
+    t.unref();
+    c.on('exit', () => clearTimeout(t));
+  } catch (e) { /* ignore */ }
 }
 
 // ---------- storage ----------
@@ -159,6 +182,7 @@ function accept(token, id, cb) {
     it.decided = new Date().toISOString();
     trimDone(box);
     save();
+    mediaScan(dest);
     cb(null, dest);
   });
 }
@@ -186,7 +210,7 @@ function trimDone(box) {
 function ownerList() {
   const all = load();
   return {
-    receivedDir: receivedDir(),
+    receivedDir: friendly(receivedDir()),
     boxes: Object.keys(all).map((t) => {
       const b = all[t];
       return {
@@ -194,7 +218,7 @@ function ownerList() {
         maxSize: b.maxSize, password: !!b.pass,
         items: b.items.filter((i) => i.status !== 'uploading').map((i) => ({
           id: i.id, name: i.name, size: i.size, from: i.from, who: i.who, country: i.country, time: i.time,
-          status: i.status, savedAs: i.savedAs || null, sha256: i.sha256 || null,
+          status: i.status, savedAs: friendly(i.savedAs) || null, sha256: i.sha256 || null,
           preview: U.previewKind(U.mimeOf(i.name))
         })).reverse()
       };
@@ -232,7 +256,7 @@ function handleOwner(req, res, p) {
       if (p.endsWith('reject-all')) { jobs.forEach(([t, id]) => reject(t, id)); return U.json(res, 200, { count: jobs.length }); }
       let k = 0;
       const next = () => {
-        if (k >= jobs.length) return U.json(res, 200, { count: jobs.length, dir: receivedDir() });
+        if (k >= jobs.length) return U.json(res, 200, { count: jobs.length, dir: friendly(receivedDir()) });
         const [t, id] = jobs[k++];
         accept(t, id, (e) => (e ? U.json(res, 500, { error: 'Could not save: ' + e.message }) : next()));
       };
@@ -244,7 +268,7 @@ function handleOwner(req, res, p) {
     if (act === 'file' && (req.method === 'GET' || req.method === 'HEAD')) return serveItem(req, res, token, id);
     if (req.method !== 'POST') return U.json(res, 405, { error: 'Method Not Allowed' });
     if (act === 'reject') return U.json(res, reject(token, id) ? 200 : 404, {});
-    return accept(token, id, (err, dest) => (err ? U.json(res, err.message === 'No such file' ? 404 : 500, { error: err.message }) : U.json(res, 200, { savedAs: dest })));
+    return accept(token, id, (err, dest) => (err ? U.json(res, err.message === 'No such file' ? 404 : 500, { error: err.message }) : U.json(res, 200, { savedAs: friendly(dest) })));
   }
   return U.json(res, 405, { error: 'Method Not Allowed' });
 }
@@ -387,4 +411,4 @@ function handle(req, res, p) {
   return false;
 }
 
-module.exports = { handle, createBox, removeBox, accept, reject, ownerList, receivedDir, sweep, load };
+module.exports = { friendly, handle, createBox, removeBox, accept, reject, ownerList, receivedDir, sweep, load };

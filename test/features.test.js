@@ -221,6 +221,13 @@ test('notifications: download finished, settings on/off, owner-only', async () =
   });
 });
 
+test('inbox paths are shown as Download/…', () => {
+  const { friendly } = require('../server/inbox');
+  assert.equal(friendly('/data/data/com.termux/files/home/storage/downloads/a b.mp4'), 'Download/a b.mp4');
+  assert.equal(friendly('/data/data/com.termux/files/home/storage/downloads'), 'Download');
+  assert.equal(friendly('/storage/emulated/0/Download/x.jpg'), 'Download/x.jpg');
+});
+
 test('inbox: receive link, chunked upload, limits, accept and reject', async () => {
   await withServer(async (port) => {
     const H = { 'Content-Type': 'application/json' };
@@ -267,8 +274,8 @@ test('inbox: receive link, chunked upload, limits, accept and reject', async () 
     assert.equal((await req(port, 'GET', `/api/inbox/${token}/${item.id}/file`, CF)).status, 403);
 
     const acc = J(await req(port, 'POST', `/api/inbox/${token}/${item.id}/accept`));
-    assert.equal(acc.savedAs, path.join(TMP, 'received', 'beach.jpg'));
-    assert.deepEqual(fs.readFileSync(acc.savedAs), data);
+    assert.ok(acc.savedAs.endsWith('beach.jpg'));
+    assert.deepEqual(fs.readFileSync(path.join(TMP, 'received', 'beach.jpg')), data);
     assert.equal((await req(port, 'POST', `/api/inbox/${token}/${item.id}/accept`)).status, 404, 'only once');
 
     // second file: reject deletes it
